@@ -168,7 +168,7 @@ export function mergeAiResult(
     vague.push({
       term: original.slice(evd.start, evd.end),
       group: VAGUE_GROUPS.includes(v.group) ? v.group : "subjective",
-      reason: v.reason || "Flagged by the AI as open to interpretation.",
+      reason: v.reason || "Flagged by the deep review as open to interpretation.",
       start: evd.start,
       end: evd.end,
     });
@@ -178,7 +178,7 @@ export function mergeAiResult(
   const warnings = [...rules.warnings.filter((w) => !/project type could not be identified/.test(w))];
   if (downgrades > 0) {
     warnings.push(
-      `The verifier downgraded ${downgrades} AI suggestion${downgrades === 1 ? "" : "s"} from Confirmed to Unclear because the quoted words could not be found in the request.`
+      `The verifier downgraded ${downgrades} suggestion${downgrades === 1 ? "" : "s"} from Confirmed to Unclear because the quoted words could not be found in the request.`
     );
   }
 

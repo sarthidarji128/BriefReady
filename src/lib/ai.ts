@@ -14,7 +14,38 @@ const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-2.5-flash
   .split(",")
   .map((m) => m.trim())
   .filter((m) => m && m !== MODEL);
-const MODELS = [MODEL, ...FALLBACK_MODELS];
+let MODELS = [MODEL, ...FALLBACK_MODELS];
+
+/**
+ * Ask the API which models this key can actually call, once, and keep only
+ * fallbacks that exist (plus up to two discovered Flash models). Names stay in
+ * the server log; nothing about the provider is sent to clients.
+ */
+let discovery: Promise<void> | null = null;
+function discoverModels(): Promise<void> {
+  discovery ??= (async () => {
+    try {
+      const available: string[] = [];
+      const pager = await getClient().models.list({ config: { pageSize: 100 } });
+      for await (const m of pager) {
+        const name = (m.name ?? "").replace(/^models\//, "");
+        if (name && (m.supportedActions ?? []).includes("generateContent")) available.push(name);
+      }
+      if (!available.length) return;
+      const usable = (n: string) => !/image|tts|audio|live|embedding|vision|thinking-exp|learnlm|gemma/i.test(n);
+      const discovered = available
+        .filter((n) => /flash/i.test(n) && usable(n) && n !== MODEL)
+        .sort((a, b) => Number(/preview|exp/i.test(a)) - Number(/preview|exp/i.test(b)) || Number(/lite/i.test(b)) - Number(/lite/i.test(a)));
+      const fallbacks = [...FALLBACK_MODELS.filter((m) => available.includes(m)), ...discovered].filter((m, i, all) => all.indexOf(m) === i).slice(0, 3);
+      MODELS = [MODEL, ...fallbacks];
+      if (!available.includes(MODEL)) console.warn(`Configured model ${MODEL} is not in this key's model list.`);
+      console.log(`AI models in use: ${MODELS.join(" → ")}`);
+    } catch (error) {
+      console.warn("Could not list models; using configured fallbacks.", (error as Error).message);
+    }
+  })();
+  return discovery;
+}
 /** No single model may use the whole budget, so the fallbacks still get a turn. */
 const PER_ATTEMPT_MS = Number(process.env.GEMINI_ATTEMPT_TIMEOUT_MS) || 20_000;
 const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 55_000;
@@ -87,16 +118,16 @@ export class AiUnavailableError extends Error {}
 
 /** Parse and validate the model's JSON text. Exported for tests. */
 export function parseAiResult(text: string | undefined): AiResult {
-  if (!text) throw new AiUnavailableError("The AI returned an empty response.");
+  if (!text) throw new AiUnavailableError("The deep review returned nothing.");
   let json: unknown;
   try {
     // Tolerate a Markdown code fence, which some models add despite JSON mode.
     json = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
   } catch {
-    throw new AiUnavailableError("The AI response was not valid JSON.");
+    throw new AiUnavailableError("The deep review returned an unreadable result.");
   }
   const parsed = AiResultSchema.safeParse(json);
-  if (!parsed.success) throw new AiUnavailableError("The AI response did not match the expected format.");
+  if (!parsed.success) throw new AiUnavailableError("The deep review returned an unexpected format.");
   return parsed.data as AiResult;
 }
 
@@ -151,7 +182,7 @@ async function callGemini(model: string, maskedRequest: string, strictSchema: bo
       },
     });
   } catch (error) {
-    if (controller.signal.aborted) throw new AiUnavailableError("The AI service timed out.");
+    if (controller.signal.aborted) throw new AiUnavailableError("The deep review timed out.");
     throw error;
   } finally {
     clearTimeout(timer);
@@ -172,6 +203,7 @@ const isRetriable = (error: unknown) =>
 
 export async function analyzeWithAI(maskedRequest: string): Promise<{ result: AiResult; attempts: AiAttempt[] }> {
   const deadline = Date.now() + TIMEOUT_MS;
+  await Promise.race([discoverModels(), new Promise((r) => setTimeout(r, 4_000))]);
   const attempts: AiAttempt[] = [];
   const attempt = async (modelIndex: number, strict: boolean) => {
     const t = Date.now();
@@ -228,24 +260,24 @@ export async function analyzeWithAI(maskedRequest: string): Promise<{ result: Ai
 
   if (!response) {
     const error = lastError;
-    if (error instanceof AiUnavailableError) throw new AiFailure("The AI service is busy right now.", attempts);
+    if (error instanceof AiUnavailableError) throw new AiFailure("The deep review is busy right now.", attempts);
     if (error instanceof ApiError) {
       console.error(`AI error ${error.status}: ${googleReason(error)}`);
-      if (error.status === 429) throw new AiFailure("The AI free-tier quota is used up for now.", attempts);
-      if ([500, 502, 503, 504].includes(error.status)) throw new AiFailure("The AI service is busy right now.", attempts);
+      if (error.status === 429) throw new AiFailure("The deep review has reached its limit for now.", attempts);
+      if ([500, 502, 503, 504].includes(error.status)) throw new AiFailure("The deep review is busy right now.", attempts);
       if (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404) {
-        throw new AiFailure(`The AI service rejected the request (${error.status}).`, attempts);
+        throw new AiFailure(`The deep review is unavailable (${error.status}).`, attempts);
       }
-      throw new AiFailure(`The AI service returned an error (${error.status}).`, attempts);
+      throw new AiFailure(`The deep review is unavailable (${error.status}).`, attempts);
     }
     if (error) console.error("AI call failed", error);
-    throw new AiFailure("The AI service could not be reached.", attempts);
+    throw new AiFailure("The deep review could not be reached.", attempts);
   }
 
-  if (response.promptFeedback?.blockReason) throw new AiFailure("The AI declined to analyse this request.", attempts);
+  if (response.promptFeedback?.blockReason) throw new AiFailure("The deep review could not analyse this request.", attempts);
   const finish = response.candidates?.[0]?.finishReason;
-  if (finish === "MAX_TOKENS") throw new AiFailure("The AI response was cut short.", attempts);
-  if (finish && finish !== "STOP") throw new AiFailure("The AI declined to analyse this request.", attempts);
+  if (finish === "MAX_TOKENS") throw new AiFailure("The deep review was cut short.", attempts);
+  if (finish && finish !== "STOP") throw new AiFailure("The deep review could not analyse this request.", attempts);
   try {
     return { result: parseAiResult(response.text), attempts };
   } catch (error) {

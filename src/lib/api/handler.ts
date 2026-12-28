@@ -48,7 +48,7 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
     return {
       status: 200,
       body: {
-        analysis: { ...rules, warnings: [...rules.warnings, "AI review is rate-limited for a few minutes; showing the rule-based review."] },
+        analysis: { ...rules, warnings: [...rules.warnings, "The deep review is paused for a few minutes; showing the instant review."] },
         ai: { used: false, reason: "rate-limited" },
       },
     };
@@ -63,17 +63,17 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
     if (masked.count > 0) {
       merged.warnings = [
         ...merged.warnings,
-        `${masked.count} email address${masked.count === 1 ? "" : "es"} or phone number${masked.count === 1 ? "" : "s"} were masked before AI analysis.`,
+        `${masked.count} email address${masked.count === 1 ? "" : "es"} or phone number${masked.count === 1 ? "" : "s"} were masked before the deep review.`,
       ];
     }
     return { status: 200, body: { analysis: merged, ai: { used: true, ms: Date.now() - started, attempts } } };
   } catch (error) {
-    const reason = error instanceof AiUnavailableError ? error.message : "The AI review failed unexpectedly.";
+    const reason = error instanceof AiUnavailableError ? error.message : "The deep review failed unexpectedly.";
     if (!(error instanceof AiUnavailableError)) console.error("AI analysis failed", error);
     return {
       status: 200,
       body: {
-        analysis: { ...rules, warnings: [...rules.warnings, `${reason} Showing the rule-based review instead.`] },
+        analysis: { ...rules, warnings: [...rules.warnings, `${reason} Showing the instant review instead.`] },
         ai: { used: false, reason: "error", attempts: error instanceof AiFailure ? error.attempts : [] },
       },
     };

@@ -141,7 +141,7 @@ export function enforceGrounding(source: string, item: Item, rawQuotes: string[]
         evidence: [],
         downgraded: true,
         note:
-          "The AI suggested this as confirmed, but the verifier could not find the client's words for it in the request. Treat it as an assumption until the client confirms it.",
+          "The deep review suggested this as confirmed, but the verifier could not find the client's words for it in the request. Treat it as an assumption until the client confirms it.",
       },
       downgraded: true,
       dropped: false,

@@ -96,7 +96,7 @@ export default function BriefReadyApp() {
         if (!res.ok) throw new Error(data?.error || "Request failed");
         const analysis: Analysis = data.analysis;
         if (!data.ai?.used) {
-          const note = analysis.warnings.find((w) => /AI|rate-limited/i.test(w));
+          const note = analysis.warnings.find((w) => /deep review/i.test(w));
           setAi((a) => ({
             ...a,
             pending: false,
@@ -114,11 +114,11 @@ export default function BriefReadyApp() {
           : "every quote verified";
         if (workRef.current?.dirty) {
           setAi((a) => ({ ...a, pending: false, startedAt: null, waiting: analysis }));
-          notify("The AI review is ready. Apply it when you’re done editing.");
+          notify("The deep review is ready. Apply it when you’re done editing.");
         } else {
           setWork(initialState(analysis));
           setAi((a) => ({ ...a, pending: false, startedAt: null, message: null }));
-          notify(`AI review applied in ${secs}s · ${verified}`);
+          notify(`Deep review applied in ${secs}s · ${verified}`);
         }
       } catch {
         if (seq !== requestSeq.current) return;
@@ -126,7 +126,7 @@ export default function BriefReadyApp() {
           ...a,
           pending: false,
           startedAt: null,
-          message: "The AI review could not be reached. The rule-based review below is complete and grounded.",
+          message: "The deep review could not be reached. The instant review below is complete and grounded.",
         }));
       }
     },
@@ -174,7 +174,7 @@ export default function BriefReadyApp() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <Header aiEnabled={ai.enabled} onHome={work ? reset : undefined} />
+      <Header onHome={work ? reset : undefined} />
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-20 sm:px-6">
         {scanning ? (
           <Scanning text={scanning} />
@@ -249,9 +249,9 @@ function AiStatusStrip({ ai, onRetry }: { ai: AiStatus; onRetry: () => void }) {
             <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-violet pulse-dot" />
           </span>
           <div className="min-w-0">
-            <p className="font-medium text-ink">AI is double-checking every point</p>
+            <p className="font-medium text-ink">Running a deep review of every point</p>
             <p className="text-xs text-muted">
-              The rule-based review below is already complete. The AI review is merged in when it arrives
+              The instant review below is already complete. The deep review is merged in when it arrives, and every quote is verified
               {secs > 12 ? " (the free server may be waking up)" : ""}.
             </p>
           </div>
@@ -269,7 +269,7 @@ function AiStatusStrip({ ai, onRetry }: { ai: AiStatus; onRetry: () => void }) {
         <Icon name="info" className="h-4 w-4 shrink-0 text-warn" />
         <span className="min-w-0 flex-1 text-ink">{ai.message}</span>
         <Button size="sm" variant="secondary" onClick={onRetry}>
-          <Icon name="spark" /> Retry AI review
+          <Icon name="spark" /> Retry deep review
         </Button>
       </div>
     );
@@ -314,7 +314,7 @@ function Logo() {
   );
 }
 
-function Header({ aiEnabled, onHome }: { aiEnabled: boolean | null; onHome?: () => void }) {
+function Header({ onHome }: { onHome?: () => void }) {
   return (
     <header className="no-print sticky top-0 z-30 px-3 pt-3 sm:px-5">
       <div className="glass-strong mx-auto flex h-14 max-w-[1440px] items-center gap-3 rounded-2xl px-3 sm:px-4">
@@ -325,19 +325,6 @@ function Header({ aiEnabled, onHome }: { aiEnabled: boolean | null; onHome?: () 
         <span className="hidden h-5 w-px bg-line md:block" />
         <span className="hidden text-[13px] text-muted md:inline">Quote or Query: every point is quoted, or asked.</span>
         <div className="ml-auto flex items-center gap-2">
-          {aiEnabled !== null && (
-            <span
-              className="hidden items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-inset ring-line sm:inline-flex"
-              title={
-                aiEnabled
-                  ? "AI proposes points; a deterministic verifier checks every quote before anything counts as confirmed."
-                  : "Running on the built-in rule engine. Every point is grounded in the request text."
-              }
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${aiEnabled ? "bg-violet shadow-[0_0_8px_var(--violet)]" : "bg-ok shadow-[0_0_8px_var(--ok)]"}`} />
-              {aiEnabled ? "AI + verifier" : "Rule engine · online"}
-            </span>
-          )}
           <a
             href={REPO_URL}
             target="_blank"
@@ -433,9 +420,9 @@ function InputScreen({
               {text.length.toLocaleString()} / {MAX_REQUEST_LENGTH.toLocaleString()}
             </span>
             {aiEnabled && (
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted" title="Emails and phone numbers are hidden from the AI model. Offsets are preserved.">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted" title="Emails and phone numbers are hidden before the deep review. Offsets are preserved.">
                 <input type="checkbox" checked={mask} onChange={(e) => setMask(e.target.checked)} className="accent-[var(--accent)]" />
-                Mask emails &amp; phone numbers before AI analysis
+                Mask emails &amp; phone numbers before the deep review
               </label>
             )}
             <div className="ml-auto flex items-center gap-2">
@@ -482,7 +469,7 @@ function InputScreen({
           className="lg:col-span-2"
           icon="shield"
           title="Quote or Query"
-          body="A point is confirmed only if its quote appears in the request, character for character. If the AI invents a quote, the verifier downgrades it."
+          body="A point is confirmed only if its quote appears in the request, character for character. If a suggested point cites words that are not there, the verifier downgrades it."
         />
         <BentoTile
           className="lg:col-span-2"
@@ -637,7 +624,7 @@ function Workspace({
                 }`}
               >
                 <Icon name={analysis.mode === "ai" ? "spark" : "shield"} className="h-3.5 w-3.5" />
-                {analysis.mode === "ai" ? "AI review, checked by the verifier" : "Rule engine"}
+                {analysis.mode === "ai" ? "Deep review · quotes verified" : "Instant review"}
               </span>
             </div>
           </div>
@@ -669,13 +656,13 @@ function Workspace({
           {ai.waiting && (
             <div className="glass ring-gradient flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm">
               <Icon name="spark" className="h-4 w-4 text-violet" />
-              <span className="text-ink">The AI review is ready. Applying it will replace your edits.</span>
+              <span className="text-ink">The deep review is ready. Applying it will replace your edits.</span>
               <div className="ml-auto flex gap-2">
                 <Button size="sm" variant="ghost" onClick={onDismissAi}>
                   Keep my edits
                 </Button>
                 <Button size="sm" variant="primary" onClick={onApplyAi}>
-                  Apply AI review
+                  Apply deep review
                 </Button>
               </div>
             </div>

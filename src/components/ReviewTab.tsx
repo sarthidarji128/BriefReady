@@ -21,7 +21,7 @@ const CATEGORY_LABEL: Record<Category, string> = {
 
 const SOURCE_LABEL = {
   rule: "Rule engine",
-  ai: "AI · verified",
+  ai: "Deep review · verified",
   user: "Added by you",
 } as const;
 
@@ -201,7 +201,7 @@ function ItemCard({
       {item.downgraded && (
         <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-bg px-2.5 py-1.5 text-xs text-warn ring-1 ring-inset ring-warn/20">
           <Icon name="shield" className="mt-px h-3.5 w-3.5 shrink-0" />
-          <strong>Verifier:</strong> the AI called this confirmed, but its quote was not found in the request, so it was downgraded.
+          <strong>Verifier:</strong> the deep review called this confirmed, but its quote was not found in the request, so it was downgraded.
         </p>
       )}
       {item.note && !item.downgraded && <p className="mt-1.5 px-1.5 text-[13px] leading-relaxed text-muted">{item.note}</p>}
