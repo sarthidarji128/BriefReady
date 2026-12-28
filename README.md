@@ -101,10 +101,10 @@ npm run typecheck && npm run lint && npm run build
 
 | Plan | Built | Why |
 |---|---|---|
-| Next.js front end + separate FastAPI service | One Next.js app with an API route | One deploy, no cold-start gap between services, and the engine can run in the browser as an instant, offline fallback |
-| Wait for the AI result | Instant rule-based result, upgraded by the AI result when it arrives | Users see output immediately; AI never blocks the workflow |
-| AI required | AI optional | The app is fully usable without a key or network access to a model |
-| — | Brief readiness score, two-way tracing, tone switch, Markdown export | Small additions that came out of using the prototype |
+| Next.js front end + separate FastAPI (Python, Pydantic) service | One Next.js app with an API route; engine in TypeScript, validation with Zod | One deploy, no cold-start gap between services, and the engine can run in the browser |
+| Model as the main analyser; rule layer as a degraded "offline mode" | Rule engine runs first in the browser and gives a complete grounded review instantly; the AI review upgrades it and is optional | Output appears immediately and the live link works with no API key; AI never blocks the workflow |
+| No accounts or cloud storage (out of scope) | Unchanged; drafts kept in the browser tab so a refresh loses nothing | Keeps the privacy stance and the no-sign-in rule while protecting the user's edits |
+| Not in the plan | Brief readiness score, scanning transition, keys 1–5, light and dark themes | Added after using the prototype, to make the state of a brief readable at a glance |
 
 ## Round 3: next three improvements
 
