@@ -2,7 +2,7 @@
 // deployed on Render) and the Next.js API route (fallback for single-host deploys).
 // Uses relative imports only, so it runs under plain Node as well as Next.js.
 
-import { aiConfigured, AiUnavailableError, analyzeWithAI, MODEL } from "../ai";
+import { AiFailure, aiConfigured, AiUnavailableError, analyzeWithAI, MODEL } from "../ai";
 import { analyzeWithRules, MAX_REQUEST_LENGTH } from "../engine/analyze";
 import { maskPII } from "../engine/mask";
 import { mergeAiResult } from "../engine/merge";
@@ -58,7 +58,7 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
   const masked = mask ? maskPII(original) : { text: original, count: 0 };
   try {
     const started = Date.now();
-    const ai = await analyzeWithAI(masked.text);
+    const { result: ai, attempts } = await analyzeWithAI(masked.text);
     const merged = mergeAiResult(original, masked.text, rules, ai);
     if (masked.count > 0) {
       merged.warnings = [
@@ -66,7 +66,7 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
         `${masked.count} email address${masked.count === 1 ? "" : "es"} or phone number${masked.count === 1 ? "" : "s"} were masked before AI analysis.`,
       ];
     }
-    return { status: 200, body: { analysis: merged, ai: { used: true, provider: "gemini", model: MODEL, ms: Date.now() - started } } };
+    return { status: 200, body: { analysis: merged, ai: { used: true, provider: "gemini", model: MODEL, ms: Date.now() - started, attempts } } };
   } catch (error) {
     const reason = error instanceof AiUnavailableError ? error.message : "The AI review failed unexpectedly.";
     if (!(error instanceof AiUnavailableError)) console.error("AI analysis failed", error);
@@ -74,7 +74,7 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
       status: 200,
       body: {
         analysis: { ...rules, warnings: [...rules.warnings, `${reason} Showing the rule-based review instead.`] },
-        ai: { used: false, reason: "error" },
+        ai: { used: false, reason: "error", attempts: error instanceof AiFailure ? error.attempts : [] },
       },
     };
   }

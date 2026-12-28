@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { AiResult } from "./engine/merge";
 
 export const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 45_000;
+const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 50_000;
 
 const CATEGORY = z.enum(["deliverable", "page", "feature", "content", "timeline", "budget", "constraint", "acceptance", "style", "other"]);
 
@@ -103,9 +103,24 @@ function googleReason(error: ApiError): string {
   return msg.replace(/AIza[0-9A-Za-z_-]{10,}/g, "[key]").replace(/\s+/g, " ").trim().slice(0, 180);
 }
 
-async function callGemini(maskedRequest: string, strictSchema: boolean) {
+/** Timing of each call to Gemini, returned to the client for diagnostics (no content). */
+export interface AiAttempt {
+  mode: "strict-schema" | "prompt-schema";
+  ms: number;
+  outcome: string;
+}
+
+// gemini-2.5-flash "thinks" before answering by default, which made long requests
+// exceed the time limit. Extraction does not need it; 0 turns it off on Flash models.
+// Set GEMINI_THINKING_BUDGET=-1 to restore the model default.
+const THINKING_BUDGET = Number(process.env.GEMINI_THINKING_BUDGET ?? 0);
+
+/** Learned at runtime: whether this model accepts our JSON Schema in strict mode. */
+let strictSchemaSupported: boolean | null = null;
+
+async function callGemini(maskedRequest: string, strictSchema: boolean, deadline: number) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), Math.max(1_000, deadline - Date.now()));
   try {
     return await getClient().models.generateContent({
       model: MODEL,
@@ -116,8 +131,9 @@ async function callGemini(maskedRequest: string, strictSchema: boolean) {
           : `${SYSTEM}\n\nReturn only JSON matching this JSON Schema:\n${JSON.stringify(RESPONSE_JSON_SCHEMA)}`,
         responseMimeType: "application/json",
         ...(strictSchema ? { responseJsonSchema: RESPONSE_JSON_SCHEMA } : {}),
+        ...(THINKING_BUDGET >= 0 ? { thinkingConfig: { thinkingBudget: THINKING_BUDGET } } : {}),
         temperature: 0,
-        maxOutputTokens: 16_000,
+        maxOutputTokens: 8_192,
         abortSignal: controller.signal,
       },
     });
@@ -129,37 +145,70 @@ async function callGemini(maskedRequest: string, strictSchema: boolean) {
   }
 }
 
-export async function analyzeWithAI(maskedRequest: string): Promise<AiResult> {
+const isSchemaProblem = (error: unknown) =>
+  error instanceof ApiError && error.status === 400 && /schema|response_json|responseJsonSchema|generation_config|mime/i.test(error.message);
+
+export class AiFailure extends AiUnavailableError {
+  constructor(message: string, readonly attempts: AiAttempt[]) {
+    super(message);
+  }
+}
+
+export async function analyzeWithAI(maskedRequest: string): Promise<{ result: AiResult; attempts: AiAttempt[] }> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  const attempts: AiAttempt[] = [];
+  const attempt = async (strict: boolean) => {
+    const t = Date.now();
+    try {
+      const r = await callGemini(maskedRequest, strict, deadline);
+      attempts.push({ mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome: "ok" });
+      return r;
+    } catch (error) {
+      const outcome = error instanceof ApiError ? `http ${error.status}` : error instanceof AiUnavailableError ? error.message : "network";
+      attempts.push({ mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome });
+      throw error;
+    }
+  };
+
   let response;
   try {
-    try {
-      response = await callGemini(maskedRequest, true);
-    } catch (error) {
-      // Some models or API versions reject parts of a JSON Schema. Retry once with
-      // the schema in the instructions instead; Zod still validates the reply.
-      const schemaProblem = error instanceof ApiError && error.status === 400 && /schema|response_json|responseJsonSchema|generation_config/i.test(error.message);
-      if (!schemaProblem) throw error;
-      console.warn("Gemini rejected the JSON schema; retrying without it:", googleReason(error as ApiError));
-      response = await callGemini(maskedRequest, false);
+    if (strictSchemaSupported === false) {
+      response = await attempt(false);
+    } else {
+      try {
+        response = await attempt(true);
+        strictSchemaSupported = true;
+      } catch (error) {
+        // Some models or API versions reject parts of a JSON Schema. Retry once with
+        // the schema in the instructions instead, and remember for later requests.
+        if (!isSchemaProblem(error)) throw error;
+        strictSchemaSupported = false;
+        console.warn("Gemini rejected the JSON schema; using prompt-schema mode:", googleReason(error as ApiError));
+        response = await attempt(false);
+      }
     }
   } catch (error) {
-    if (error instanceof AiUnavailableError) throw error;
+    if (error instanceof AiUnavailableError) throw new AiFailure(error.message, attempts);
     if (error instanceof ApiError) {
       const reason = googleReason(error);
       console.error(`Gemini error ${error.status}: ${reason}`);
-      if (error.status === 429) throw new AiUnavailableError("The AI free-tier quota is used up for now.");
+      if (error.status === 429) throw new AiFailure("The AI free-tier quota is used up for now.", attempts);
       if (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404) {
-        throw new AiUnavailableError(`The AI service rejected the request (${error.status}: ${reason}).`);
+        throw new AiFailure(`The AI service rejected the request (${error.status}: ${reason}).`, attempts);
       }
-      throw new AiUnavailableError(`The AI service returned an error (${error.status}).`);
+      throw new AiFailure(`The AI service returned an error (${error.status}).`, attempts);
     }
     console.error("Gemini call failed", error);
-    throw new AiUnavailableError("The AI service could not be reached.");
+    throw new AiFailure("The AI service could not be reached.", attempts);
   }
 
-  if (response.promptFeedback?.blockReason) throw new AiUnavailableError("The AI declined to analyse this request.");
+  if (response.promptFeedback?.blockReason) throw new AiFailure("The AI declined to analyse this request.", attempts);
   const finish = response.candidates?.[0]?.finishReason;
-  if (finish === "MAX_TOKENS") throw new AiUnavailableError("The AI response was cut short.");
-  if (finish && finish !== "STOP") throw new AiUnavailableError("The AI declined to analyse this request.");
-  return parseAiResult(response.text);
+  if (finish === "MAX_TOKENS") throw new AiFailure("The AI response was cut short.", attempts);
+  if (finish && finish !== "STOP") throw new AiFailure("The AI declined to analyse this request.", attempts);
+  try {
+    return { result: parseAiResult(response.text), attempts };
+  } catch (error) {
+    throw new AiFailure((error as Error).message, attempts);
+  }
 }
