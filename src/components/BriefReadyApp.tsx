@@ -576,6 +576,7 @@ function Workspace({
                   role="tab"
                   aria-selected={on}
                   onClick={() => setTab(t.id)}
+                  title={`${t.label} (press ${i + 1})`}
                   className={`flex shrink-0 flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-200 ${
                     on ? "bg-ink text-bg shadow-[0_6px_16px_-8px_rgba(0,0,0,0.5)]" : "text-muted hover:bg-surface-2 hover:text-ink"
                   }`}
@@ -585,7 +586,7 @@ function Workspace({
                   {t.badge !== undefined && (
                     <span className={`rounded-full px-1.5 text-[10.5px] tabular-nums ${on ? "bg-bg/20" : "bg-surface-2"}`}>{t.badge}</span>
                   )}
-                  <kbd className={`hidden xl:inline ${on ? "border-bg/30 text-bg/70" : ""}`}>{i + 1}</kbd>
+                  <kbd className={`hidden 2xl:inline ${on ? "border-bg/30 text-bg/70" : ""}`}>{i + 1}</kbd>
                 </button>
               );
             })}

@@ -1,36 +1,124 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BriefReady
 
-## Getting Started
+**Turn a vague client request into an honest project brief.**
 
-First, run the development server:
+Paste a project request from chat or email. BriefReady separates what is **confirmed** from what is **unclear** or **missing**, quotes the client's own words for every point, and drafts a brief, a deliverables checklist and the questions to send back. It never fills a gap with a guess.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Built by **Sarthi Darji** (team **TheVision**) for **HackTheFuture 2026**, Round 2.
+
+![BriefReady landing page](docs/home.jpg)
+
+## Try it in 30 seconds
+
+1. Open the app and click **Bakery website** under the input box (or paste any request).
+2. Press **Review request**.
+3. Click any highlighted phrase in the original request to see the points it produced. Click any quote chip to find it in the request.
+4. Change a status, edit any text, then open **Brief**, **Checklist** and **Questions**. Your edits flow through.
+5. On **Questions**, pick a tone and press **Copy message**. That is the reply to send the client.
+
+No sign-in, no setup. Keys **1–5** switch views.
+
+![Workspace](docs/workspace-dark.jpg)
+
+## The core idea: Quote or Query
+
+Every point is either anchored to the client's exact words or turned into a question.
+
+| Status | Meaning | Goes into the brief? |
+|---|---|---|
+| **Confirmed** | Stated plainly, with a quote that appears verbatim in the request | Yes |
+| **Unclear** | Mentioned, but vague ("modern"), hedged ("if possible"), approximate ("around 40k") or relative ("ASAP") | No, it becomes a question |
+| **Missing** | A decision that projects of this type need, and the request never mentions (copywriting, revisions, hosting…) | No, it becomes a question |
+
+A deterministic **grounding verifier** checks every quote character by character (ignoring only case, whitespace runs and quote/dash styles). If a model claims something is confirmed and its quote is not in the request, the point is **downgraded** and the UI says so. When the AI and the rules disagree, the more cautious status wins.
+
+## Features (Round 2)
+
+- **Highlighted original request.** Confirmed (green) and unclear (amber) spans, dotted underlines on vague terms. Tracing works both ways: highlight to points, quote to highlight.
+- **Review board.** Every point with status, category, quotes, reason and a suggested question. Change status, edit, delete or add points.
+- **Draft brief.** Nine standard fields built **only** from confirmed points. Everything else reads "To be confirmed", with a hint saying why. Every field is editable, with reset.
+- **Deliverables checklist.** Generated from confirmed points only. Tick, edit, remove, add.
+- **Client questions.** One per open decision, ranked by effect on cost, timeline and sign-off. The top 7 are recommended. Reorder, edit, add. Friendly or formal ready-to-send message.
+- **Export.** Copy the brief, checklist or questions as text or Markdown. Download or print the full report.
+- **Brief readiness score.** Share of settled points, with unclear points counting half.
+- **Works without AI.** The rule engine runs instantly in the browser. With an API key, Claude's review is merged through the verifier on the server.
+- **Privacy.** Nothing is stored on a server. Drafts live in `sessionStorage` (this tab only). Emails and phone numbers can be masked before AI analysis.
+- **Accessible.** Keyboard-operable highlights, labelled controls, light and dark themes, reduced-motion support, responsive down to 360 px.
+
+## Architecture
+
+```
+Browser (Next.js client)                         Server (Next.js route /api/analyze)
+┌──────────────────────────────────────┐        ┌───────────────────────────────────────┐
+│ Rule engine  (instant, offline)      │  POST  │ Rule engine (same code)               │
+│   classify → extract → decision maps │ ─────▶ │ PII mask → Claude (structured output) │
+│ Review UI · Brief · Checklist · Q's  │        │ Grounding verifier → merge            │
+│ Edits in a reducer, sessionStorage   │ ◀───── │ Falls back to rules on any failure    │
+└──────────────────────────────────────┘        └───────────────────────────────────────┘
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Path | What it does |
+|---|---|
+| `src/lib/engine/verify.ts` | Grounding verifier: normalised verbatim matching mapped back to original offsets |
+| `src/lib/engine/lexicon.ts` | Vague-term lexicon (subjective, temporal, hedge, open-list, deferred, quantity, approximate) with false-positive guards |
+| `src/lib/engine/decisions.ts` | Project-type classifier and per-type decision maps (website, mobile app, web app, branding, content, general) |
+| `src/lib/engine/extract.ts` | Extractors for deliverables, pages, features, timeline, budget, responsibilities, constraints, exclusions |
+| `src/lib/engine/analyze.ts` | Orchestrates the rule engine; every non-missing item must carry valid evidence |
+| `src/lib/engine/merge.ts` | Merges an AI result: verifies quotes, reconciles with rules (cautious status wins), keeps uncovered decisions |
+| `src/lib/engine/compose.ts` | Brief, checklist, ranked questions, message templates, Markdown report |
+| `src/lib/ai.ts` | Claude call with a Zod-validated structured output, refusal and truncation handling |
+| `src/app/api/analyze/route.ts` | API route: validation, rate limit, masking, AI with graceful fallback |
+| `src/lib/state.ts` | Reducer for all edits; derived brief, checklist and questions |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+**Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Anthropic TypeScript SDK (`claude-opus-5-5`, structured outputs) · Zod · Vitest.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Run locally
 
-## Learn More
+```bash
+npm install
+npm run dev          # http://localhost:3000
+```
 
-To learn more about Next.js, take a look at the following resources:
+Optional AI review: copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY`. Without it, the app runs fully on the rule engine.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm test             # 42 unit tests: verifier, engine invariants, composer, AI merge, PII masking
+npm run eval         # metrics over the annotated set → eval/RESULTS.md
+npm run typecheck && npm run lint && npm run build
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deploy (Vercel)
 
-## Deploy on Vercel
+1. Import this repository at vercel.com/new (framework preset: Next.js, no settings to change).
+2. Optional: add `ANTHROPIC_API_KEY` under Project → Settings → Environment Variables.
+3. Deploy, then open the URL in a private window to confirm that it loads without sign-in.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Evaluation
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`npm run eval` runs the engine over 10 hand-annotated requests and reports the metrics from the Round 1 plan. Current results are in [`eval/RESULTS.md`](eval/RESULTS.md): 0% false confirmations and 100% citation validity on this set. **Caveat:** the set is synthetic and was annotated by the developer, and the rules were tuned on it. The history section in that file lists the first-run numbers.
+
+## Changes from the Round 1 plan
+
+| Plan | Built | Why |
+|---|---|---|
+| Next.js front end + separate FastAPI service | One Next.js app with an API route | One deploy, no cold-start gap between services, and the engine can run in the browser as an instant, offline fallback |
+| Wait for the AI result | Instant rule-based result, upgraded by the AI result when it arrives | Users see output immediately; AI never blocks the workflow |
+| AI required | AI optional | The app is fully usable without a key or network access to a model |
+| — | Brief readiness score, two-way tracing, tone switch, Markdown export | Small additions that came out of using the prototype |
+
+## Round 3: next three improvements
+
+1. **Reply loop.** Paste the client's answers. BriefReady maps each answer to its open question, re-verifies quotes against the reply, and promotes points to confirmed with the new evidence. Then the brief is regenerated, with a version history.
+2. **Scope-change detector.** Compare new client messages with the agreed brief and flag additions ("can you also add a blog?") as change requests, with their effect on timeline and budget.
+3. **Custom intake standards.** Let a freelancer or agency edit the decision maps (their own must-ask list per project type), add project types, and evaluate on a held-out set annotated by other freelancers.
+
+## Disclosures
+
+- **Boilerplate.** The project was scaffolded with `create-next-app` (first commit, unmodified). Everything after that commit was written during the Round 2 build window.
+- **AI assistance.** Development was assisted by Claude (Anthropic) through Claude Code, for code generation, review and testing. Design decisions, product scope and final review are the author's.
+- **Third-party libraries:** listed in `package.json`. Fonts: Geist, Instrument Serif and Source Serif 4 via `next/font`.
+- **Evaluation data** is synthetic (see Evaluation above). No user-testing results are claimed here.
+
+## License
+
+MIT
