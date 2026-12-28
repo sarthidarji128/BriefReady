@@ -41,21 +41,23 @@ A deterministic **grounding verifier** checks every quote character by character
 - **Client questions.** One per open decision, ranked by effect on cost, timeline and sign-off. The top 7 are recommended. Reorder, edit, add. Friendly or formal ready-to-send message.
 - **Export.** Copy the brief, checklist or questions as text or Markdown. Download or print the full report.
 - **Brief readiness score.** Share of settled points, with unclear points counting half.
-- **Works without AI.** The rule engine runs instantly in the browser. With an API key, Claude's review is merged through the verifier on the server.
+- **Works without AI.** The rule engine runs instantly in the browser. With a free Google Gemini API key, Gemini's review is merged through the verifier on the server.
 - **Privacy.** Nothing is stored on a server. Drafts live in `sessionStorage` (this tab only). Emails and phone numbers can be masked before AI analysis.
 - **Accessible.** Keyboard-operable highlights, labelled controls, light and dark themes, reduced-motion support, responsive down to 360 px.
 
 ## Architecture
 
 ```
-Browser (Next.js client)                         Server (Next.js route /api/analyze)
+Frontend: Vercel (Next.js)                        Backend: Render (Express, Node)
 ┌──────────────────────────────────────┐        ┌───────────────────────────────────────┐
 │ Rule engine  (instant, offline)      │  POST  │ Rule engine (same code)               │
-│   classify → extract → decision maps │ ─────▶ │ PII mask → Claude (structured output) │
-│ Review UI · Brief · Checklist · Q's  │        │ Grounding verifier → merge            │
+│   classify → extract → decision maps │ ─────▶ │ PII mask → Gemini (JSON schema mode)  │
+│ Review UI · Brief · Checklist · Q's  │  CORS  │ Grounding verifier → merge            │
 │ Edits in a reducer, sessionStorage   │ ◀───── │ Falls back to rules on any failure    │
 └──────────────────────────────────────┘        └───────────────────────────────────────┘
 ```
+
+The API key lives only on the backend. The frontend reads `NEXT_PUBLIC_API_URL` to find it; if that is unset, it uses the built-in Next.js route `/api/analyze` (same handler), so a single-host deploy also works. There is no database: requests are never stored.
 
 | Path | What it does |
 |---|---|
@@ -66,32 +68,57 @@ Browser (Next.js client)                         Server (Next.js route /api/anal
 | `src/lib/engine/analyze.ts` | Orchestrates the rule engine; every non-missing item must carry valid evidence |
 | `src/lib/engine/merge.ts` | Merges an AI result: verifies quotes, reconciles with rules (cautious status wins), keeps uncovered decisions |
 | `src/lib/engine/compose.ts` | Brief, checklist, ranked questions, message templates, Markdown report |
-| `src/lib/ai.ts` | Claude call with a Zod-validated structured output, refusal and truncation handling |
-| `src/app/api/analyze/route.ts` | API route: validation, rate limit, masking, AI with graceful fallback |
+| `src/lib/ai.ts` | Gemini call in JSON-schema mode, Zod validation of the reply, timeout, quota and safety-block handling |
+| `src/lib/api/handler.ts` | Framework-free API logic: validation, rate limit, masking, AI with graceful fallback |
+| `server/index.ts` | Express backend for Render: CORS allow-list, `/health`, `/api/analyze` |
+| `src/app/api/analyze/route.ts` | Same handler as a Next.js route (local dev or single-host deploy) |
 | `src/lib/state.ts` | Reducer for all edits; derived brief, checklist and questions |
 
-**Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Anthropic TypeScript SDK (`claude-opus-5-5`, structured outputs) · Zod · Vitest.
+**Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Express 5 · Google Gen AI SDK (`gemini-2.5-flash`, JSON-schema output) · Zod · Vitest.
 
 ## Run locally
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
+npm run dev          # frontend + built-in API route  → http://localhost:3000
 ```
 
-Optional AI review: copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY`. Without it, the app runs fully on the rule engine.
+To run the separate backend as in production:
 
 ```bash
-npm test             # 42 unit tests: verifier, engine invariants, composer, AI merge, PII masking
+cp .env.example .env.local          # put GEMINI_API_KEY here (optional)
+npm run dev:api                     # Express API → http://localhost:8080
+NEXT_PUBLIC_API_URL=http://localhost:8080 npm run dev
+```
+
+A free Gemini key comes from Google AI Studio (aistudio.google.com/apikey). Without a key, everything still works on the rule engine.
+
+```bash
+npm test             # 48 unit tests: verifier, engine invariants, composer, AI merge, Gemini parsing, API handler, PII masking
 npm run eval         # metrics over the annotated set → eval/RESULTS.md
 npm run typecheck && npm run lint && npm run build
 ```
 
-## Deploy (Vercel)
+## Deploy: backend on Render, frontend on Vercel
 
-1. Import this repository at vercel.com/new (framework preset: Next.js, no settings to change).
-2. Optional: add `ANTHROPIC_API_KEY` under Project → Settings → Environment Variables.
-3. Deploy, then open the URL in a private window to confirm that it loads without sign-in.
+**1. Backend (Render).** Dashboard → **New → Blueprint** → select this repository. `render.yaml` sets everything up. When asked, enter:
+
+| Variable | Value |
+|---|---|
+| `GEMINI_API_KEY` | your Gemini key (stays on Render, never in the browser) |
+| `ALLOWED_ORIGINS` | your Vercel URL, e.g. `https://briefready.vercel.app` (add it after step 2, then redeploy) |
+
+Check `https://<your-service>.onrender.com/health` returns `{"ok":true}`.
+
+**2. Frontend (Vercel).** vercel.com/new → import this repository (preset: Next.js). Add one environment variable, then deploy:
+
+| Variable | Value |
+|---|---|
+| `NEXT_PUBLIC_API_URL` | `https://<your-service>.onrender.com` |
+
+**3.** Put the Vercel URL into `ALLOWED_ORIGINS` on Render, then open the Vercel URL in a private window to confirm it works without sign-in.
+
+Render's free tier sleeps after inactivity, and the first request can take about 50 seconds. BriefReady shows the rule-based review instantly and adds the AI review when the backend responds. Opening the page also wakes the backend.
 
 ## Evaluation
 

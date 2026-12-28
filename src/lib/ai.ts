@@ -1,42 +1,32 @@
-import "server-only";
+// AI layer: Google Gemini proposes; the grounding verifier disposes.
+// The model never has the last word on what counts as Confirmed (see engine/merge.ts).
+// Runs only on a server (the Express backend or the Next.js API route). The API key
+// is read from the environment and never reaches the browser.
 
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import type { AiResult } from "./engine/merge";
 
-// Claude proposes; the grounding verifier disposes. The model never has the
-// last word on what counts as Confirmed (see engine/merge.ts).
+export const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 45_000;
 
-export const MODEL = process.env.BRIEFREADY_MODEL || "claude-opus-5-5";
-const EFFORT = (process.env.BRIEFREADY_EFFORT || "low") as "low" | "medium" | "high";
+const CATEGORY = z.enum(["deliverable", "page", "feature", "content", "timeline", "budget", "constraint", "acceptance", "style", "other"]);
 
-const CATEGORY = z.enum([
-  "deliverable",
-  "page",
-  "feature",
-  "content",
-  "timeline",
-  "budget",
-  "constraint",
-  "acceptance",
-  "style",
-  "other",
-]);
-
-const AiResultSchema = z.object({
+export const AiResultSchema = z.object({
   project_type: z.enum(["website", "mobile_app", "web_app", "branding", "content", "general"]),
-  items: z.array(
-    z.object({
-      category: CATEGORY,
-      status: z.enum(["confirmed", "unclear", "missing"]),
-      statement: z.string(),
-      quotes: z.array(z.string()),
-      note: z.string(),
-      question: z.string(),
-      priority: z.enum(["high", "medium", "low"]),
-    })
-  ),
+  items: z
+    .array(
+      z.object({
+        category: CATEGORY,
+        status: z.enum(["confirmed", "unclear", "missing"]),
+        statement: z.string(),
+        quotes: z.array(z.string()),
+        note: z.string(),
+        question: z.string(),
+        priority: z.enum(["high", "medium", "low"]),
+      })
+    )
+    .max(40),
   vague_terms: z.array(
     z.object({
       term: z.string(),
@@ -45,6 +35,11 @@ const AiResultSchema = z.object({
     })
   ),
 });
+
+// JSON Schema sent to Gemini's structured-output mode. "$schema" is dropped
+// because Gemini accepts only a subset of JSON Schema keywords.
+const { $schema: _drop, ...RESPONSE_JSON_SCHEMA } = z.toJSONSchema(AiResultSchema) as Record<string, unknown>;
+void _drop;
 
 const SYSTEM = `You are the requirements analyst inside BriefReady, a tool that helps freelancers and small teams turn a client's project request into an honest draft brief.
 
@@ -70,48 +65,66 @@ Hard rules
 Write in clear British English.`;
 
 export function aiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
 }
 
-let client: Anthropic | null = null;
-function getClient(): Anthropic {
-  client ??= new Anthropic({ timeout: 50_000, maxRetries: 1 });
+let client: GoogleGenAI | null = null;
+function getClient(): GoogleGenAI {
+  client ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY });
   return client;
 }
 
 export class AiUnavailableError extends Error {}
 
-export async function analyzeWithClaude(maskedRequest: string): Promise<AiResult> {
+/** Parse and validate the model's JSON text. Exported for tests. */
+export function parseAiResult(text: string | undefined): AiResult {
+  if (!text) throw new AiUnavailableError("The AI returned an empty response.");
+  let json: unknown;
+  try {
+    // Tolerate a Markdown code fence, which some models add despite JSON mode.
+    json = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  } catch {
+    throw new AiUnavailableError("The AI response was not valid JSON.");
+  }
+  const parsed = AiResultSchema.safeParse(json);
+  if (!parsed.success) throw new AiUnavailableError("The AI response did not match the expected format.");
+  return parsed.data as AiResult;
+}
+
+export async function analyzeWithAI(maskedRequest: string): Promise<AiResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let response;
   try {
-    response = await getClient().beta.messages.parse({
+    response = await getClient().models.generateContent({
       model: MODEL,
-      max_tokens: 16000,
-      // If a safety classifier declines, the API re-runs the request on a
-      // fallback model inside the same call. If the whole chain declines we
-      // still fall back to the rule-based review.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: EFFORT, format: zodOutputFormat(AiResultSchema) },
-      system: SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: `<client_request>\n${maskedRequest}\n</client_request>\n\nAnalyse the request above following the rules.`,
-        },
-      ],
+      contents: `<client_request>\n${maskedRequest}\n</client_request>\n\nAnalyse the request above following the rules.`,
+      config: {
+        systemInstruction: SYSTEM,
+        responseMimeType: "application/json",
+        responseJsonSchema: RESPONSE_JSON_SCHEMA,
+        temperature: 0,
+        maxOutputTokens: 16_000,
+        abortSignal: controller.signal,
+      },
     });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) throw new AiUnavailableError("AI credentials were rejected.");
-    if (error instanceof Anthropic.RateLimitError) throw new AiUnavailableError("The AI service is rate-limited right now.");
-    if (error instanceof Anthropic.APIConnectionTimeoutError) throw new AiUnavailableError("The AI service timed out.");
-    if (error instanceof Anthropic.APIError) throw new AiUnavailableError(`The AI service returned an error (${error.status ?? "network"}).`);
-    throw error;
+    if (controller.signal.aborted) throw new AiUnavailableError("The AI service timed out.");
+    if (error instanceof ApiError) {
+      if (error.status === 400 || error.status === 401 || error.status === 403) {
+        throw new AiUnavailableError(`The AI service rejected the request (${error.status}). Check the API key and model name.`);
+      }
+      if (error.status === 429) throw new AiUnavailableError("The AI free-tier quota is used up for now.");
+      throw new AiUnavailableError(`The AI service returned an error (${error.status}).`);
+    }
+    throw new AiUnavailableError("The AI service could not be reached.");
+  } finally {
+    clearTimeout(timer);
   }
 
-  if (response.stop_reason === "refusal") throw new AiUnavailableError("The AI declined to analyse this request.");
-  if (response.stop_reason === "max_tokens") throw new AiUnavailableError("The AI response was cut short.");
-  const parsed = response.parsed_output;
-  if (!parsed) throw new AiUnavailableError("The AI response could not be read.");
-  return parsed as AiResult;
+  if (response.promptFeedback?.blockReason) throw new AiUnavailableError("The AI declined to analyse this request.");
+  const finish = response.candidates?.[0]?.finishReason;
+  if (finish === "MAX_TOKENS") throw new AiUnavailableError("The AI response was cut short.");
+  if (finish && finish !== "STOP") throw new AiUnavailableError("The AI declined to analyse this request.");
+  return parseAiResult(response.text);
 }

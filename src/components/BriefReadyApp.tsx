@@ -22,6 +22,24 @@ interface AiStatus {
 }
 
 const REPO_URL = "https://github.com/sarthidarji128/BriefReady";
+/**
+ * Where the API lives. Split deployment: set NEXT_PUBLIC_API_URL on Vercel to the
+ * Render backend URL. Unset: same-origin Next.js route (local dev, single host).
+ */
+const API_URL = `${(process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "")}/api/analyze`;
+/** Render's free tier can take ~50 s to wake up; the rule-based review is shown meanwhile. */
+const AI_TIMEOUT_MS = 75_000;
+
+async function fetchJson(url: string, init: RequestInit = {}, timeoutMs = AI_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    return { res, data: await res.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 /** Short reveal so the user sees the request being read; skipped for reduced motion. */
 const SCAN_MS = 900;
 
@@ -43,9 +61,9 @@ export default function BriefReadyApp() {
   }, [work]);
 
   useEffect(() => {
-    fetch("/api/analyze")
-      .then((r) => r.json())
-      .then((d) => setAi((a) => ({ ...a, enabled: !!d.aiEnabled })))
+    // Also wakes a sleeping backend, so it is ready by the time the user submits.
+    fetchJson(API_URL)
+      .then(({ data: d }) => setAi((a) => ({ ...a, enabled: !!d.aiEnabled })))
       .catch(() => setAi((a) => ({ ...a, enabled: false })));
   }, []);
 
@@ -67,12 +85,11 @@ export default function BriefReadyApp() {
       if (ai.enabled === false) return;
       // 2. AI review, merged through the verifier on the server.
       try {
-        const res = await fetch("/api/analyze", {
+        const { res, data } = await fetchJson(API_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: trimmed, mask }),
         });
-        const data = await res.json();
         if (seq !== requestSeq.current) return;
         if (!res.ok) throw new Error(data?.error || "Request failed");
         const analysis: Analysis = data.analysis;
@@ -175,12 +192,12 @@ function Header({ aiEnabled, onHome }: { aiEnabled: boolean | null; onHome?: () 
               className="hidden items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-inset ring-line sm:inline-flex"
               title={
                 aiEnabled
-                  ? "Claude proposes points; a deterministic verifier checks every quote before anything counts as confirmed."
+                  ? "Gemini proposes points; a deterministic verifier checks every quote before anything counts as confirmed."
                   : "Running on the built-in rule engine. Every point is grounded in the request text."
               }
             >
               <span className={`h-1.5 w-1.5 rounded-full ${aiEnabled ? "bg-violet shadow-[0_0_8px_var(--violet)]" : "bg-ok shadow-[0_0_8px_var(--ok)]"}`} />
-              {aiEnabled ? "Claude + verifier" : "Rule engine · online"}
+              {aiEnabled ? "Gemini + verifier" : "Rule engine · online"}
             </span>
           )}
           <a
@@ -476,7 +493,7 @@ function Workspace({
               <span className="rounded-full bg-surface-2 px-2 py-0.5 font-medium text-ink ring-1 ring-inset ring-line">{analysis.projectTypeLabel}</span>
               <span className="flex items-center gap-1">
                 <Icon name={analysis.mode === "ai" ? "spark" : "shield"} className="h-3.5 w-3.5" />
-                {analysis.mode === "ai" ? "Claude, checked by the verifier" : "Rule engine"}
+                {analysis.mode === "ai" ? "Gemini, checked by the verifier" : "Rule engine"}
               </span>
               {ai.pending && (
                 <span className="flex items-center gap-1.5 text-violet">
