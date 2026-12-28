@@ -91,18 +91,31 @@ export function parseAiResult(text: string | undefined): AiResult {
   return parsed.data as AiResult;
 }
 
-export async function analyzeWithAI(maskedRequest: string): Promise<AiResult> {
+/** Google's own error text, trimmed and stripped of anything that looks like a key. */
+function googleReason(error: ApiError): string {
+  let msg = error.message || "";
+  try {
+    const parsed = JSON.parse(msg.slice(msg.indexOf("{")));
+    msg = parsed?.error?.message ?? msg;
+  } catch {
+    /* not JSON */
+  }
+  return msg.replace(/AIza[0-9A-Za-z_-]{10,}/g, "[key]").replace(/\s+/g, " ").trim().slice(0, 180);
+}
+
+async function callGemini(maskedRequest: string, strictSchema: boolean) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  let response;
   try {
-    response = await getClient().models.generateContent({
+    return await getClient().models.generateContent({
       model: MODEL,
       contents: `<client_request>\n${maskedRequest}\n</client_request>\n\nAnalyse the request above following the rules.`,
       config: {
-        systemInstruction: SYSTEM,
+        systemInstruction: strictSchema
+          ? SYSTEM
+          : `${SYSTEM}\n\nReturn only JSON matching this JSON Schema:\n${JSON.stringify(RESPONSE_JSON_SCHEMA)}`,
         responseMimeType: "application/json",
-        responseJsonSchema: RESPONSE_JSON_SCHEMA,
+        ...(strictSchema ? { responseJsonSchema: RESPONSE_JSON_SCHEMA } : {}),
         temperature: 0,
         maxOutputTokens: 16_000,
         abortSignal: controller.signal,
@@ -110,16 +123,38 @@ export async function analyzeWithAI(maskedRequest: string): Promise<AiResult> {
     });
   } catch (error) {
     if (controller.signal.aborted) throw new AiUnavailableError("The AI service timed out.");
-    if (error instanceof ApiError) {
-      if (error.status === 400 || error.status === 401 || error.status === 403) {
-        throw new AiUnavailableError(`The AI service rejected the request (${error.status}). Check the API key and model name.`);
-      }
-      if (error.status === 429) throw new AiUnavailableError("The AI free-tier quota is used up for now.");
-      throw new AiUnavailableError(`The AI service returned an error (${error.status}).`);
-    }
-    throw new AiUnavailableError("The AI service could not be reached.");
+    throw error;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export async function analyzeWithAI(maskedRequest: string): Promise<AiResult> {
+  let response;
+  try {
+    try {
+      response = await callGemini(maskedRequest, true);
+    } catch (error) {
+      // Some models or API versions reject parts of a JSON Schema. Retry once with
+      // the schema in the instructions instead; Zod still validates the reply.
+      const schemaProblem = error instanceof ApiError && error.status === 400 && /schema|response_json|responseJsonSchema|generation_config/i.test(error.message);
+      if (!schemaProblem) throw error;
+      console.warn("Gemini rejected the JSON schema; retrying without it:", googleReason(error as ApiError));
+      response = await callGemini(maskedRequest, false);
+    }
+  } catch (error) {
+    if (error instanceof AiUnavailableError) throw error;
+    if (error instanceof ApiError) {
+      const reason = googleReason(error);
+      console.error(`Gemini error ${error.status}: ${reason}`);
+      if (error.status === 429) throw new AiUnavailableError("The AI free-tier quota is used up for now.");
+      if (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404) {
+        throw new AiUnavailableError(`The AI service rejected the request (${error.status}: ${reason}).`);
+      }
+      throw new AiUnavailableError(`The AI service returned an error (${error.status}).`);
+    }
+    console.error("Gemini call failed", error);
+    throw new AiUnavailableError("The AI service could not be reached.");
   }
 
   if (response.promptFeedback?.blockReason) throw new AiUnavailableError("The AI declined to analyse this request.");
