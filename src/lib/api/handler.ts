@@ -2,7 +2,7 @@
 // deployed on Render) and the Next.js API route (fallback for single-host deploys).
 // Uses relative imports only, so it runs under plain Node as well as Next.js.
 
-import { AiFailure, aiConfigured, AiUnavailableError, analyzeWithAI, MODEL } from "../ai";
+import { AiFailure, aiConfigured, AiUnavailableError, analyzeWithAI } from "../ai";
 import { analyzeWithRules, MAX_REQUEST_LENGTH } from "../engine/analyze";
 import { maskPII } from "../engine/mask";
 import { mergeAiResult } from "../engine/merge";
@@ -29,7 +29,7 @@ function rateLimited(ip: string): boolean {
 
 export function handleStatus(): HandlerResult {
   const on = aiConfigured();
-  return { status: 200, body: { aiEnabled: on, provider: on ? "gemini" : null, model: on ? MODEL : null } };
+  return { status: 200, body: { aiEnabled: on } };
 }
 
 export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerResult> {
@@ -66,7 +66,7 @@ export async function handleAnalyze(body: unknown, ip: string): Promise<HandlerR
         `${masked.count} email address${masked.count === 1 ? "" : "es"} or phone number${masked.count === 1 ? "" : "s"} were masked before AI analysis.`,
       ];
     }
-    return { status: 200, body: { analysis: merged, ai: { used: true, provider: "gemini", model: MODEL, ms: Date.now() - started, attempts } } };
+    return { status: 200, body: { analysis: merged, ai: { used: true, ms: Date.now() - started, attempts } } };
   } catch (error) {
     const reason = error instanceof AiUnavailableError ? error.message : "The AI review failed unexpectedly.";
     if (!(error instanceof AiUnavailableError)) console.error("AI analysis failed", error);

@@ -19,6 +19,14 @@ interface AiStatus {
   /** An AI result that arrived after the user had started editing. */
   waiting: Analysis | null;
   message: string | null;
+  /** When the current AI request started (for the elapsed-time indicator). */
+  startedAt: number | null;
+}
+
+interface Toast {
+  id: number;
+  text: string;
+  tone: "ok" | "warn";
 }
 
 const REPO_URL = "https://github.com/sarthidarji128/BriefReady";
@@ -53,7 +61,14 @@ export default function BriefReadyApp() {
   const [work, setWork] = useState<WorkState | null>(() => loadSession()?.state ?? null);
   const [mask, setMask] = useState(true);
   const [scanning, setScanning] = useState<string | null>(null);
-  const [ai, setAi] = useState<AiStatus>({ enabled: null, pending: false, waiting: null, message: null });
+  const [ai, setAi] = useState<AiStatus>({ enabled: null, pending: false, waiting: null, message: null, startedAt: null });
+  const [toast, setToast] = useState<Toast | null>(null);
+  const notify = useCallback((text: string, tone: Toast["tone"] = "ok") => setToast({ id: Date.now(), text, tone }), []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [toast]);
   const requestSeq = useRef(0);
   const workRef = useRef<WorkState | null>(null);
   useEffect(() => {
@@ -67,23 +82,10 @@ export default function BriefReadyApp() {
       .catch(() => setAi((a) => ({ ...a, enabled: false })));
   }, []);
 
-  const run = useCallback(
-    async (input: string) => {
-      const trimmed = input.trim();
-      if (!trimmed) return;
-      const seq = ++requestSeq.current;
-      // 1. Instant, fully grounded rule-based review.
-      const rules = analyzeWithRules(trimmed);
-      setAi((a) => ({ ...a, waiting: null, message: null, pending: a.enabled !== false }));
-      const reveal = prefersReducedMotion() ? 0 : SCAN_MS;
-      setScanning(reveal ? trimmed : null);
-      setTimeout(() => {
-        if (seq !== requestSeq.current) return;
-        setScanning(null);
-        setWork(initialState(rules));
-      }, reveal);
-      if (ai.enabled === false) return;
-      // 2. AI review, merged through the verifier on the server.
+  /** AI review, merged through the verifier on the server. Never blocks the rule-based result. */
+  const requestAi = useCallback(
+    async (trimmed: string, seq: number, minDelay: number) => {
+      setAi((a) => ({ ...a, waiting: null, message: null, pending: true, startedAt: Date.now() }));
       try {
         const { res, data } = await fetchJson(API_URL, {
           method: "POST",
@@ -95,24 +97,68 @@ export default function BriefReadyApp() {
         const analysis: Analysis = data.analysis;
         if (!data.ai?.used) {
           const note = analysis.warnings.find((w) => /AI|rate-limited/i.test(w));
-          setAi((a) => ({ ...a, pending: false, enabled: data.ai?.reason === "not-configured" ? false : a.enabled, message: note ?? null }));
+          setAi((a) => ({
+            ...a,
+            pending: false,
+            startedAt: null,
+            enabled: data.ai?.reason === "not-configured" ? false : a.enabled,
+            message: note ?? null,
+          }));
           return;
         }
-        await new Promise((r) => setTimeout(r, Math.max(0, reveal + 50)));
+        await new Promise((r) => setTimeout(r, minDelay));
         if (seq !== requestSeq.current) return;
+        const secs = Math.max(1, Math.round((data.ai.ms ?? 0) / 1000));
+        const verified = analysis.verifierDowngrades
+          ? `${analysis.verifierDowngrades} unsupported claim${analysis.verifierDowngrades === 1 ? "" : "s"} downgraded`
+          : "every quote verified";
         if (workRef.current?.dirty) {
-          setAi((a) => ({ ...a, pending: false, waiting: analysis }));
+          setAi((a) => ({ ...a, pending: false, startedAt: null, waiting: analysis }));
+          notify("The AI review is ready. Apply it when you’re done editing.");
         } else {
           setWork(initialState(analysis));
-          setAi((a) => ({ ...a, pending: false, message: null }));
+          setAi((a) => ({ ...a, pending: false, startedAt: null, message: null }));
+          notify(`AI review applied in ${secs}s · ${verified}`);
         }
       } catch {
         if (seq !== requestSeq.current) return;
-        setAi((a) => ({ ...a, pending: false, message: "The AI review could not be reached. The rule-based review below is complete and grounded." }));
+        setAi((a) => ({
+          ...a,
+          pending: false,
+          startedAt: null,
+          message: "The AI review could not be reached. The rule-based review below is complete and grounded.",
+        }));
       }
     },
-    [ai.enabled, mask]
+    [mask, notify]
   );
+
+  const run = useCallback(
+    (input: string) => {
+      const trimmed = input.trim();
+      if (!trimmed) return;
+      const seq = ++requestSeq.current;
+      // 1. Instant, fully grounded rule-based review.
+      const rules = analyzeWithRules(trimmed);
+      setAi((a) => ({ ...a, waiting: null, message: null, pending: false, startedAt: null }));
+      const reveal = prefersReducedMotion() ? 0 : SCAN_MS;
+      setScanning(reveal ? trimmed : null);
+      setTimeout(() => {
+        if (seq !== requestSeq.current) return;
+        setScanning(null);
+        setWork(initialState(rules));
+      }, reveal);
+      // 2. AI review in the background.
+      if (ai.enabled !== false) void requestAi(trimmed, seq, reveal + 50);
+    },
+    [ai.enabled, requestAi]
+  );
+
+  const retryAi = useCallback(() => {
+    const request = workRef.current?.analysis.request;
+    if (!request) return;
+    void requestAi(request, requestSeq.current, 0);
+  }, [requestAi]);
 
   // Drafts live only in this browser tab (sessionStorage).
   useEffect(() => {
@@ -123,7 +169,7 @@ export default function BriefReadyApp() {
     requestSeq.current++;
     setScanning(null);
     setWork(null);
-    setAi((a) => ({ ...a, pending: false, waiting: null, message: null }));
+    setAi((a) => ({ ...a, pending: false, waiting: null, message: null, startedAt: null }));
   };
 
   return (
@@ -143,6 +189,7 @@ export default function BriefReadyApp() {
               setAi((a) => ({ ...a, waiting: null }));
             }}
             onDismissAi={() => setAi((a) => ({ ...a, waiting: null }))}
+            onRetryAi={retryAi}
             onNew={reset}
           />
         ) : (
@@ -161,6 +208,97 @@ export default function BriefReadyApp() {
         )}
       </main>
       <Footer />
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4" role="status" aria-live="polite">
+          <div
+            key={toast.id}
+            className="glass-strong rise pointer-events-auto flex items-center gap-2.5 rounded-full px-4 py-2.5 text-sm text-ink shadow-[0_20px_50px_-20px_rgba(0,0,0,0.6)]"
+          >
+            <span className={`grid h-5 w-5 place-items-center rounded-full ${toast.tone === "ok" ? "bg-ok-bg text-ok" : "bg-warn-bg text-warn"}`}>
+              <Icon name={toast.tone === "ok" ? "check" : "info"} className="h-3.5 w-3.5" />
+            </span>
+            {toast.text}
+            <button onClick={() => setToast(null)} className="ml-1 text-faint hover:text-ink" aria-label="Dismiss">
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- AI status
+
+function AiStatusStrip({ ai, onRetry }: { ai: AiStatus; onRetry: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ai.pending) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ai.pending]);
+
+  if (ai.pending) {
+    const secs = ai.startedAt ? Math.max(0, Math.round((now - ai.startedAt) / 1000)) : 0;
+    return (
+      <div className="glass relative mb-5 overflow-hidden rounded-2xl px-4 py-3">
+        <div className="shimmer absolute inset-0 opacity-60" aria-hidden />
+        <div className="relative flex flex-wrap items-center gap-3 text-sm">
+          <span className="relative grid h-7 w-7 place-items-center rounded-lg bg-violet/15 text-violet">
+            <Icon name="spark" className="h-4 w-4" />
+            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-violet pulse-dot" />
+          </span>
+          <div className="min-w-0">
+            <p className="font-medium text-ink">AI is double-checking every point</p>
+            <p className="text-xs text-muted">
+              The rule-based review below is already complete. The AI review is merged in when it arrives
+              {secs > 12 ? " (the free server may be waking up)" : ""}.
+            </p>
+          </div>
+          <span className="ml-auto font-mono text-xs tabular-nums text-faint">{secs}s</span>
+        </div>
+        <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-line">
+          <div className="h-full w-1/3 animate-[br-slide_1.6s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-violet to-transparent" />
+        </div>
+      </div>
+    );
+  }
+  if (ai.message && ai.enabled !== false) {
+    return (
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-warn-bg px-4 py-3 text-sm ring-1 ring-inset ring-warn/25">
+        <Icon name="info" className="h-4 w-4 shrink-0 text-warn" />
+        <span className="min-w-0 flex-1 text-ink">{ai.message}</span>
+        <Button size="sm" variant="secondary" onClick={onRetry}>
+          <Icon name="spark" /> Retry AI review
+        </Button>
+      </div>
+    );
+  }
+  return null;
+}
+
+// ------------------------------------------------------------ top questions
+
+function TopQuestions({ questions, onOpen }: { questions: { id: string; text: string; priority: string }[]; onOpen: () => void }) {
+  if (!questions.length) return null;
+  return (
+    <div className="glass mt-4 rounded-3xl p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-faint">
+          <Icon name="question" className="h-3.5 w-3.5 text-accent" /> Ask these first
+        </h2>
+        <button onClick={onOpen} className="flex items-center gap-1 text-xs font-medium text-muted transition hover:text-ink">
+          All questions <Icon name="arrow" className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <ol className="space-y-2">
+        {questions.slice(0, 3).map((q, i) => (
+          <li key={q.id} className="flex gap-3 text-[13.5px] leading-snug text-ink">
+            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-ink font-mono text-[10px] text-bg">{i + 1}</span>
+            <span>{q.text}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -192,12 +330,12 @@ function Header({ aiEnabled, onHome }: { aiEnabled: boolean | null; onHome?: () 
               className="hidden items-center gap-2 rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-inset ring-line sm:inline-flex"
               title={
                 aiEnabled
-                  ? "Gemini proposes points; a deterministic verifier checks every quote before anything counts as confirmed."
+                  ? "AI proposes points; a deterministic verifier checks every quote before anything counts as confirmed."
                   : "Running on the built-in rule engine. Every point is grounded in the request text."
               }
             >
               <span className={`h-1.5 w-1.5 rounded-full ${aiEnabled ? "bg-violet shadow-[0_0_8px_var(--violet)]" : "bg-ok shadow-[0_0_8px_var(--ok)]"}`} />
-              {aiEnabled ? "Gemini + verifier" : "Rule engine · online"}
+              {aiEnabled ? "AI + verifier" : "Rule engine · online"}
             </span>
           )}
           <a
@@ -417,6 +555,7 @@ function Workspace({
   ai,
   onApplyAi,
   onDismissAi,
+  onRetryAi,
   onNew,
 }: {
   work: WorkState;
@@ -424,6 +563,7 @@ function Workspace({
   ai: AiStatus;
   onApplyAi: () => void;
   onDismissAi: () => void;
+  onRetryAi: () => void;
   onNew: () => void;
 }) {
   const [state, dispatchLocal] = useReducer(reducer, work);
@@ -491,15 +631,14 @@ function Workspace({
             </p>
             <div className="mt-1.5 flex items-center gap-2 text-xs text-muted">
               <span className="rounded-full bg-surface-2 px-2 py-0.5 font-medium text-ink ring-1 ring-inset ring-line">{analysis.projectTypeLabel}</span>
-              <span className="flex items-center gap-1">
+              <span
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 ring-1 ring-inset ${
+                  analysis.mode === "ai" ? "bg-violet/10 text-violet ring-violet/25" : "ring-line"
+                }`}
+              >
                 <Icon name={analysis.mode === "ai" ? "spark" : "shield"} className="h-3.5 w-3.5" />
-                {analysis.mode === "ai" ? "Gemini, checked by the verifier" : "Rule engine"}
+                {analysis.mode === "ai" ? "AI review, checked by the verifier" : "Rule engine"}
               </span>
-              {ai.pending && (
-                <span className="flex items-center gap-1.5 text-violet">
-                  <span className="h-1.5 w-1.5 rounded-full bg-violet pulse-dot" /> AI review running
-                </span>
-              )}
             </div>
           </div>
         </div>
@@ -523,7 +662,9 @@ function Workspace({
         </div>
       </div>
 
-      {(ai.waiting || ai.message || analysis.warnings.length > 0) && (
+      <AiStatusStrip ai={ai} onRetry={onRetryAi} />
+
+      {(ai.waiting || analysis.warnings.length > 0 || (ai.message && ai.enabled === false)) && (
         <div className="mb-5 space-y-2">
           {ai.waiting && (
             <div className="glass ring-gradient flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm">
@@ -539,7 +680,7 @@ function Workspace({
               </div>
             </div>
           )}
-          {[...(ai.message ? [ai.message] : []), ...analysis.warnings.filter((w) => w !== ai.message)].map((w) => (
+          {[...(ai.message && ai.enabled === false ? [ai.message] : []), ...analysis.warnings.filter((w) => w !== ai.message)].map((w) => (
             <p key={w} className="flex items-start gap-2 rounded-xl bg-surface-2 px-3.5 py-2 text-[13px] text-muted ring-1 ring-inset ring-line">
               <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0" /> {w}
             </p>
@@ -580,6 +721,7 @@ function Workspace({
               </span>
             </div>
           </div>
+          <TopQuestions questions={derived.questions} onOpen={() => setTab("questions")} />
         </aside>
 
         {/* Review and outputs */}

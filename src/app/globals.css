@@ -308,6 +308,11 @@ body {
   animation: shimmer 1.6s linear infinite;
 }
 
+@keyframes br-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.4; transform: scale(0.8); }

@@ -74,7 +74,7 @@ The API key lives only on the backend. The frontend reads `NEXT_PUBLIC_API_URL` 
 | `src/app/api/analyze/route.ts` | Same handler as a Next.js route (local dev or single-host deploy) |
 | `src/lib/state.ts` | Reducer for all edits; derived brief, checklist and questions |
 
-**Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Express 5 · Google Gen AI SDK (`gemini-2.5-flash`, JSON-schema output) · Zod · Vitest.
+**Stack:** Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Express 5 · Google Gen AI SDK (`gemini-4-hydrogen` with automatic fallbacks, JSON-schema output) · Zod · Vitest.
 
 ## Run locally
 

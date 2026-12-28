@@ -37,7 +37,7 @@ describe("API handler without an AI key", () => {
   });
 
   it("reports AI as disabled", () => {
-    expect(handleStatus().body).toEqual({ aiEnabled: false, provider: null, model: null });
+    expect(handleStatus().body).toEqual({ aiEnabled: false });
   });
 
   it("returns the rule-based review", async () => {

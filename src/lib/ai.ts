@@ -7,8 +7,17 @@ import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import type { AiResult } from "./engine/merge";
 
-export const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 50_000;
+export const MODEL = process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+// Tried in order when the primary model is overloaded (503), rate-limited (429),
+// unavailable (404) or too slow. Comma-separated; set to "" to disable.
+const FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-2.5-flash,gemini-flash-lite-latest")
+  .split(",")
+  .map((m) => m.trim())
+  .filter((m) => m && m !== MODEL);
+const MODELS = [MODEL, ...FALLBACK_MODELS];
+/** No single model may use the whole budget, so the fallbacks still get a turn. */
+const PER_ATTEMPT_MS = Number(process.env.GEMINI_ATTEMPT_TIMEOUT_MS) || 20_000;
+const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 55_000;
 
 const CATEGORY = z.enum(["deliverable", "page", "feature", "content", "timeline", "budget", "constraint", "acceptance", "style", "other"]);
 
@@ -105,6 +114,8 @@ function googleReason(error: ApiError): string {
 
 /** Timing of each call to Gemini, returned to the client for diagnostics (no content). */
 export interface AiAttempt {
+  /** 1 = primary model, 2+ = fallbacks (names are kept server-side). */
+  model: number;
   mode: "strict-schema" | "prompt-schema";
   ms: number;
   outcome: string;
@@ -115,15 +126,17 @@ export interface AiAttempt {
 // Set GEMINI_THINKING_BUDGET=-1 to restore the model default.
 const THINKING_BUDGET = Number(process.env.GEMINI_THINKING_BUDGET ?? 0);
 
-/** Learned at runtime: whether this model accepts our JSON Schema in strict mode. */
-let strictSchemaSupported: boolean | null = null;
+/** Learned at runtime, per model: whether it accepts our JSON Schema in strict mode. */
+const strictSchemaSupported = new Map<string, boolean>();
+/** Learned at runtime, per model: whether it accepts thinkingBudget (newer models may not). */
+const thinkingBudgetSupported = new Map<string, boolean>();
 
-async function callGemini(maskedRequest: string, strictSchema: boolean, deadline: number) {
+async function callGemini(model: string, maskedRequest: string, strictSchema: boolean, deadline: number) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1_000, deadline - Date.now()));
+  const timer = setTimeout(() => controller.abort(), Math.max(1_000, Math.min(PER_ATTEMPT_MS, deadline - Date.now())));
   try {
     return await getClient().models.generateContent({
-      model: MODEL,
+      model,
       contents: `<client_request>\n${maskedRequest}\n</client_request>\n\nAnalyse the request above following the rules.`,
       config: {
         systemInstruction: strictSchema
@@ -131,7 +144,7 @@ async function callGemini(maskedRequest: string, strictSchema: boolean, deadline
           : `${SYSTEM}\n\nReturn only JSON matching this JSON Schema:\n${JSON.stringify(RESPONSE_JSON_SCHEMA)}`,
         responseMimeType: "application/json",
         ...(strictSchema ? { responseJsonSchema: RESPONSE_JSON_SCHEMA } : {}),
-        ...(THINKING_BUDGET >= 0 ? { thinkingConfig: { thinkingBudget: THINKING_BUDGET } } : {}),
+        ...(THINKING_BUDGET >= 0 && thinkingBudgetSupported.get(model) !== false ? { thinkingConfig: { thinkingBudget: THINKING_BUDGET } } : {}),
         temperature: 0,
         maxOutputTokens: 8_192,
         abortSignal: controller.signal,
@@ -154,51 +167,78 @@ export class AiFailure extends AiUnavailableError {
   }
 }
 
+const isRetriable = (error: unknown) =>
+  error instanceof AiUnavailableError || (error instanceof ApiError && [404, 429, 500, 502, 503, 504].includes(error.status));
+
 export async function analyzeWithAI(maskedRequest: string): Promise<{ result: AiResult; attempts: AiAttempt[] }> {
   const deadline = Date.now() + TIMEOUT_MS;
   const attempts: AiAttempt[] = [];
-  const attempt = async (strict: boolean) => {
+  const attempt = async (modelIndex: number, strict: boolean) => {
     const t = Date.now();
     try {
-      const r = await callGemini(maskedRequest, strict, deadline);
-      attempts.push({ mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome: "ok" });
+      const r = await callGemini(MODELS[modelIndex], maskedRequest, strict, deadline);
+      attempts.push({ model: modelIndex + 1, mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome: "ok" });
       return r;
     } catch (error) {
-      const outcome = error instanceof ApiError ? `http ${error.status}` : error instanceof AiUnavailableError ? error.message : "network";
-      attempts.push({ mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome });
+      const outcome = error instanceof ApiError ? `http ${error.status}` : error instanceof AiUnavailableError ? "timeout" : "network";
+      attempts.push({ model: modelIndex + 1, mode: strict ? "strict-schema" : "prompt-schema", ms: Date.now() - t, outcome });
+      if (error instanceof ApiError) console.warn(`AI model ${MODELS[modelIndex]} failed: ${error.status} ${googleReason(error)}`);
       throw error;
+    }
+  };
+  const tryModel = async (i: number): Promise<Awaited<ReturnType<typeof callGemini>>> => {
+    const model = MODELS[i];
+    try {
+      return await trySchemaModes(i);
+    } catch (error) {
+      // A model that does not accept thinkingBudget: retry once without it.
+      if (error instanceof ApiError && error.status === 400 && /thinking/i.test(error.message) && thinkingBudgetSupported.get(model) !== false) {
+        thinkingBudgetSupported.set(model, false);
+        return trySchemaModes(i);
+      }
+      throw error;
+    }
+  };
+  const trySchemaModes = async (i: number) => {
+    const model = MODELS[i];
+    if (strictSchemaSupported.get(model) === false) return attempt(i, false);
+    try {
+      const r = await attempt(i, true);
+      strictSchemaSupported.set(model, true);
+      return r;
+    } catch (error) {
+      // Some models reject parts of a JSON Schema: retry with the schema in the prompt.
+      if (!isSchemaProblem(error)) throw error;
+      strictSchemaSupported.set(model, false);
+      return attempt(i, false);
     }
   };
 
   let response;
-  try {
-    if (strictSchemaSupported === false) {
-      response = await attempt(false);
-    } else {
-      try {
-        response = await attempt(true);
-        strictSchemaSupported = true;
-      } catch (error) {
-        // Some models or API versions reject parts of a JSON Schema. Retry once with
-        // the schema in the instructions instead, and remember for later requests.
-        if (!isSchemaProblem(error)) throw error;
-        strictSchemaSupported = false;
-        console.warn("Gemini rejected the JSON schema; using prompt-schema mode:", googleReason(error as ApiError));
-        response = await attempt(false);
-      }
+  let lastError: unknown;
+  for (let i = 0; i < MODELS.length && Date.now() < deadline - 1_500; i++) {
+    try {
+      response = await tryModel(i);
+      break;
+    } catch (error) {
+      lastError = error;
+      if (!isRetriable(error)) break;
     }
-  } catch (error) {
-    if (error instanceof AiUnavailableError) throw new AiFailure(error.message, attempts);
+  }
+
+  if (!response) {
+    const error = lastError;
+    if (error instanceof AiUnavailableError) throw new AiFailure("The AI service is busy right now.", attempts);
     if (error instanceof ApiError) {
-      const reason = googleReason(error);
-      console.error(`Gemini error ${error.status}: ${reason}`);
+      console.error(`AI error ${error.status}: ${googleReason(error)}`);
       if (error.status === 429) throw new AiFailure("The AI free-tier quota is used up for now.", attempts);
+      if ([500, 502, 503, 504].includes(error.status)) throw new AiFailure("The AI service is busy right now.", attempts);
       if (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 404) {
-        throw new AiFailure(`The AI service rejected the request (${error.status}: ${reason}).`, attempts);
+        throw new AiFailure(`The AI service rejected the request (${error.status}).`, attempts);
       }
       throw new AiFailure(`The AI service returned an error (${error.status}).`, attempts);
     }
-    console.error("Gemini call failed", error);
+    if (error) console.error("AI call failed", error);
     throw new AiFailure("The AI service could not be reached.", attempts);
   }
 
