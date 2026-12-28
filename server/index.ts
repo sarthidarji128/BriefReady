@@ -18,14 +18,23 @@ app.set("trust proxy", 1); // Render sits behind one proxy; gives the real clien
 // CORS: comma-separated list of allowed frontend origins, e.g.
 // ALLOWED_ORIGINS=https://briefready.vercel.app,http://localhost:3000
 // Unset means any origin (fine for local testing; set it in production).
-const allowed = (process.env.ALLOWED_ORIGINS || "")
-  .split(",")
-  .map((s) => s.trim().replace(/\/$/, ""))
-  .filter(Boolean);
+// Entries are normalised, so "brief-x.vercel.app", "https://brief-x.vercel.app/" and
+// "https://brief-x.vercel.app/some/path" all mean the origin https://brief-x.vercel.app.
+function normaliseOrigin(raw: string): string {
+  const v = raw.trim().replace(/^["']|["']$/g, "");
+  if (!v) return "";
+  try {
+    return new URL(/^https?:\/\//i.test(v) ? v : `https://${v}`).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+const allowed = (process.env.ALLOWED_ORIGINS || "").split(/[,\s]+/).map(normaliseOrigin).filter(Boolean);
 app.use(
   cors({
     origin: (origin, cb) => {
-      if (!origin || allowed.length === 0 || allowed.includes(origin)) return cb(null, true);
+      if (!origin || allowed.length === 0 || allowed.includes(origin.toLowerCase())) return cb(null, true);
+      origin = origin.toLowerCase();
       // Also allow Vercel preview deployments of an allowed project: *.vercel.app with the same prefix.
       const ok = allowed.some((a) => a.endsWith(".vercel.app") && origin.endsWith(".vercel.app") && origin.startsWith(a.replace(".vercel.app", "-")));
       cb(null, ok);
@@ -75,4 +84,5 @@ const port = Number(process.env.PORT) || 8080;
 app.listen(port, () => {
   const { aiEnabled } = handleStatus().body as { aiEnabled: boolean };
   console.log(`BriefReady API listening on :${port} (AI review ${aiEnabled ? "on" : "off"})`);
+  console.log(`CORS allowed origins: ${allowed.length ? allowed.join(", ") : "any"}`);
 });
