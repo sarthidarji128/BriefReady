@@ -73,8 +73,8 @@ export function ReviewTab({
             role="tab"
             aria-selected={filter === f.id}
             onClick={() => setFilter(f.id)}
-            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-              filter === f.id ? "border-navy bg-navy text-bg" : "border-line bg-surface text-muted hover:text-ink"
+            className={`rounded-full px-3 py-1.5 text-xs font-medium ring-1 ring-inset transition ${
+              filter === f.id ? "bg-ink text-bg ring-transparent" : "bg-surface text-muted ring-line backdrop-blur hover:text-ink hover:ring-line-strong"
             }`}
           >
             {f.label} <span className="opacity-70">{f.count}</span>
@@ -88,12 +88,11 @@ export function ReviewTab({
         (["confirmed", "unclear", "missing"] as Status[])
           .filter((s) => filter === "all" || filter === s)
           .map((status) => (
-            <section key={status} className="mb-7">
-              <div className="mb-2 flex items-baseline justify-between gap-3">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  <StatusBadge status={status} />
-                  <span className="text-muted font-normal">{STATUS_META[status].desc}</span>
-                </h3>
+            <section key={status} className="mb-8">
+              <div className="mb-3 flex items-center gap-3">
+                <StatusBadge status={status} />
+                <span className="text-[13px] text-muted">{STATUS_META[status].desc}</span>
+                <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
               </div>
               <ul className="space-y-2">
                 {items
@@ -102,7 +101,7 @@ export function ReviewTab({
                     <ItemCard key={it.id} item={it} dispatch={dispatch} active={activeIds.includes(it.id)} onQuote={onQuote} />
                   ))}
                 {items.filter((i) => i.status === status).length === 0 && (
-                  <li className="rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">Nothing here.</li>
+                  <li className="rounded-2xl border border-dashed border-line px-4 py-3 text-sm text-faint">Nothing here.</li>
                 )}
               </ul>
               <Button variant="ghost" size="sm" className="mt-2" onClick={() => dispatch({ type: "item/add", status })}>
@@ -136,10 +135,11 @@ function ItemCard({
   return (
     <li
       ref={ref}
-      className={`rise group rounded-xl border bg-surface p-3.5 shadow-[0_1px_0_rgba(0,0,0,0.03)] transition ${
-        active ? "flash border-accent" : "border-line"
+      className={`glass rise group relative overflow-hidden rounded-2xl p-4 pl-5 transition duration-200 hover:-translate-y-px hover:border-line-strong ${
+        active ? "flash !border-accent" : ""
       }`}
     >
+      <span className={`absolute inset-y-3 left-0 w-[3px] rounded-r-full ${STATUS_META[item.status].bar} opacity-80`} aria-hidden />
       <div className="flex flex-wrap items-center gap-2">
         <label className="sr-only" htmlFor={`status-${item.id}`}>
           Status
@@ -148,14 +148,14 @@ function ItemCard({
           id={`status-${item.id}`}
           value={item.status}
           onChange={(e) => dispatch({ type: "item/update", id: item.id, patch: { status: e.target.value as Status } })}
-          className={`cursor-pointer rounded-full border-0 py-0.5 pl-2 pr-6 text-[11px] font-semibold uppercase tracking-wide ${STATUS_META[item.status].cls}`}
+          className={`cursor-pointer rounded-full border-0 py-0.5 pl-2.5 pr-7 text-[10.5px] font-semibold uppercase tracking-[0.08em] ${STATUS_META[item.status].cls}`}
         >
           <option value="confirmed">Confirmed</option>
           <option value="unclear">Unclear</option>
           <option value="missing">Missing</option>
         </select>
-        <span className="text-[11px] font-medium uppercase tracking-wider text-muted">{CATEGORY_LABEL[item.category]}</span>
-        <span className="ml-auto flex items-center gap-1 text-[11px] text-muted">
+        <span className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-faint">{CATEGORY_LABEL[item.category]}</span>
+        <span className="ml-auto flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-[10.5px] text-muted">
           {item.source === "ai" && <Icon name="shield" className="h-3.5 w-3.5" />}
           {sourceLabel}
         </span>
@@ -177,7 +177,7 @@ function ItemCard({
         value={item.statement}
         placeholder="Describe the point…"
         onChange={(e) => dispatch({ type: "item/update", id: item.id, patch: { statement: e.target.value } })}
-        className="mt-1.5 w-full rounded-md bg-transparent px-1 py-0.5 text-[15px] font-medium leading-snug text-ink hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
+        className="mt-2 w-full rounded-lg bg-transparent px-1.5 py-1 text-[15.5px] font-medium leading-snug tracking-[-0.005em] text-ink transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
       />
 
       {item.evidence.length > 0 && (
@@ -186,7 +186,7 @@ function ItemCard({
             <button
               key={`${e.start}-${e.end}`}
               onClick={() => onQuote({ start: e.start, end: e.end })}
-              className="group/q inline-flex max-w-full items-start gap-1 rounded-md border border-line bg-surface-2 px-2 py-1 text-left font-serif text-[13.5px] italic text-ink/85 transition hover:border-accent"
+              className="group/q inline-flex max-w-full items-start gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1 text-left font-serif text-[14px] italic text-ink/85 ring-1 ring-inset ring-line transition hover:text-ink hover:ring-accent/60"
               title="Show in the original request"
             >
               <Icon name="quote" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
@@ -196,17 +196,20 @@ function ItemCard({
         </div>
       )}
       {item.status === "missing" && item.evidence.length === 0 && (
-        <p className="mt-1 text-xs text-muted">Not mentioned anywhere in the request.</p>
+        <p className="mt-1 px-1.5 text-xs text-faint">Not mentioned anywhere in the request.</p>
       )}
       {item.downgraded && (
-        <p className="mt-2 rounded-md bg-warn-bg px-2 py-1 text-xs text-warn">
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warn-bg px-2.5 py-1.5 text-xs text-warn ring-1 ring-inset ring-warn/20">
+          <Icon name="shield" className="mt-px h-3.5 w-3.5 shrink-0" />
           <strong>Verifier:</strong> the AI called this confirmed, but its quote was not found in the request, so it was downgraded.
         </p>
       )}
-      {item.note && !item.downgraded && <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{item.note}</p>}
+      {item.note && !item.downgraded && <p className="mt-1.5 px-1.5 text-[13px] leading-relaxed text-muted">{item.note}</p>}
       {item.status !== "confirmed" && (
-        <div className="mt-2 flex items-start gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5">
-          <span className="mt-0.5 text-[11px] font-bold uppercase tracking-wider text-accent">Ask</span>
+        <div className="mt-2.5 flex items-start gap-2.5 rounded-xl bg-gradient-to-r from-accent/10 to-transparent px-3 py-2 ring-1 ring-inset ring-accent/15">
+          <span className="mt-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-accent">
+            <Icon name="question" className="h-3.5 w-3.5" /> Ask
+          </span>
           <label className="sr-only" htmlFor={`q-${item.id}`}>
             Question for the client
           </label>
@@ -228,7 +231,7 @@ function VagueList({ vague, onQuote }: { vague: VagueTerm[]; onQuote: (span: Spa
   return (
     <ul className="space-y-2">
       {vague.map((v) => (
-        <li key={`${v.start}-${v.end}`} className="rounded-xl border border-line bg-surface p-3">
+        <li key={`${v.start}-${v.end}`} className="glass rounded-2xl p-4">
           <div className="flex items-center gap-2">
             <button
               onClick={() => onQuote({ start: v.start, end: v.end })}
@@ -236,7 +239,7 @@ function VagueList({ vague, onQuote }: { vague: VagueTerm[]; onQuote: (span: Spa
             >
               {v.term}
             </button>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-muted">{v.group}</span>
+            <span className="text-[10.5px] font-medium uppercase tracking-[0.12em] text-faint">{v.group}</span>
           </div>
           <p className="mt-1 text-[13px] text-muted">{v.reason}</p>
         </li>

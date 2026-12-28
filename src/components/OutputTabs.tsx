@@ -18,8 +18,8 @@ function SectionHeader({ title, sub, actions }: { title: string; sub?: string; a
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h2 className="text-lg font-semibold text-ink">{title}</h2>
-        {sub && <p className="mt-0.5 max-w-xl text-sm text-muted">{sub}</p>}
+        <h2 className="font-display text-[30px] leading-tight tracking-[-0.01em] text-ink">{title}</h2>
+        {sub && <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -48,13 +48,14 @@ export function BriefTab({ derived, dispatch }: { derived: Derived; dispatch: Di
           return (
             <div
               key={f.key}
-              className={`rounded-xl border bg-surface p-3.5 ${tbc ? "border-warn/40 border-l-4 border-l-warn" : "border-line border-l-4 border-l-ok"}`}
+              className={`glass relative overflow-hidden rounded-2xl p-4 pl-5 ${tbc ? "bg-[linear-gradient(90deg,var(--warn-bg),transparent_45%)]" : ""}`}
             >
+              <span className={`absolute inset-y-3 left-0 w-[3px] rounded-r-full ${tbc ? "bg-warn" : "bg-ok"}`} aria-hidden />
               <div className="flex items-center gap-2">
-                <label htmlFor={`brief-${f.key}`} className="text-[12px] font-semibold uppercase tracking-wider text-navy">
+                <label htmlFor={`brief-${f.key}`} className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-faint">
                   {f.label}
                 </label>
-                {tbc && <span className="rounded bg-warn-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-warn">To be confirmed</span>}
+                {tbc && <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.1em] text-warn ring-1 ring-inset ring-warn/25">To be confirmed</span>}
                 {f.edited && (
                   <button
                     onClick={() => dispatch({ type: "brief/reset", key: f.key })}
@@ -68,7 +69,7 @@ export function BriefTab({ derived, dispatch }: { derived: Derived; dispatch: Di
                 id={`brief-${f.key}`}
                 value={f.value}
                 onChange={(e) => dispatch({ type: "brief/edit", key: f.key, value: e.target.value })}
-                className={`mt-1 w-full rounded-md bg-transparent px-1 py-0.5 text-[15px] leading-relaxed hover:bg-surface-2 focus:bg-surface-2 focus:outline-none ${
+                className={`mt-1.5 w-full rounded-lg bg-transparent px-1.5 py-1 text-[15px] leading-relaxed transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none ${
                   tbc ? "italic text-warn" : "text-ink"
                 }`}
               />
@@ -103,13 +104,13 @@ export function ChecklistTab({ derived, dispatch }: { derived: Derived; dispatch
         }
       />
       {derived.checklist.length === 0 && (
-        <p className="mb-3 rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
+        <p className="mb-3 rounded-2xl border border-dashed border-line px-4 py-3 text-sm text-muted">
           No confirmed deliverables yet. That is itself a finding: the request needs the client&apos;s answers before work can be scoped.
         </p>
       )}
       <ul className="space-y-1.5">
         {derived.checklist.map((c) => (
-          <li key={c.id} className="group flex items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2">
+          <li key={c.id} className="glass group flex items-start gap-3 rounded-xl px-3.5 py-2.5 transition hover:border-line-strong">
             <input
               type="checkbox"
               checked={c.done}
@@ -145,7 +146,7 @@ export function ChecklistTab({ derived, dispatch }: { derived: Derived; dispatch
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Add a deliverable…"
           aria-label="New checklist item"
-          className="h-9 flex-1 rounded-lg border border-line bg-surface px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+          className="glass h-10 flex-1 rounded-xl px-3.5 text-sm placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
         />
         <Button type="submit" disabled={!draft.trim()}>
           <Icon name="plus" /> Add
@@ -180,8 +181,8 @@ export function QuestionsTab({
   const row = (q: Question, i: number) => {
     const item = items.find((it) => it.id === q.itemId);
     return (
-      <li key={q.id} className="group flex items-start gap-3 rounded-xl border border-line bg-surface p-3">
-        <span className="mt-0.5 w-5 shrink-0 text-right font-mono text-sm text-muted">{i + 1}.</span>
+      <li key={q.id} className="glass group flex items-start gap-3 rounded-2xl p-3.5 transition hover:border-line-strong">
+        <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg font-mono text-xs tabular-nums ${i < RECOMMENDED_QUESTION_COUNT ? "bg-ink text-bg" : "bg-surface-2 text-muted ring-1 ring-inset ring-line"}`}>{i + 1}</span>
         <div className="min-w-0 flex-1">
           <AutoTextarea
             value={q.text}
@@ -254,25 +255,25 @@ export function QuestionsTab({
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Add your own question…"
           aria-label="New question"
-          className="h-9 flex-1 rounded-lg border border-line bg-surface px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
+          className="glass h-10 flex-1 rounded-xl px-3.5 text-sm placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-[var(--focus)]"
         />
         <Button type="submit" disabled={!draft.trim()}>
           <Icon name="plus" /> Add
         </Button>
       </form>
 
-      <div className="mt-8 rounded-2xl border border-line bg-surface p-4">
+      <div className="glass ring-gradient mt-8 rounded-3xl p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-ink">Ready-to-send message</h3>
+          <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink"><Icon name="spark" className="h-4 w-4 text-accent" /> Ready-to-send message</h3>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-line p-0.5 text-xs" role="radiogroup" aria-label="Tone">
+            <div className="flex rounded-xl bg-surface-2 p-0.5 text-xs ring-1 ring-inset ring-line" role="radiogroup" aria-label="Tone">
               {(["friendly", "formal"] as const).map((t) => (
                 <button
                   key={t}
                   role="radio"
                   aria-checked={state.tone === t}
                   onClick={() => dispatch({ type: "tone", tone: t })}
-                  className={`rounded-md px-2.5 py-1 capitalize ${state.tone === t ? "bg-navy text-bg" : "text-muted hover:text-ink"}`}
+                  className={`rounded-lg px-3 py-1 capitalize transition ${state.tone === t ? "bg-ink text-bg" : "text-muted hover:text-ink"}`}
                 >
                   {t}
                 </button>
@@ -287,7 +288,7 @@ export function QuestionsTab({
             <CopyButton label="Copy message" variant="primary" getText={() => message} />
           </div>
         </div>
-        <pre className="whitespace-pre-wrap rounded-lg bg-surface-2 p-3 font-sans text-[14px] leading-relaxed text-ink">{message}</pre>
+        <pre className="whitespace-pre-wrap rounded-2xl bg-surface-2 p-4 font-sans text-[14px] leading-relaxed text-ink ring-1 ring-inset ring-line">{message}</pre>
       </div>
     </div>
   );
@@ -325,12 +326,12 @@ export function ExportTab({ state, derived }: { state: WorkState; derived: Deriv
               <Icon name="download" /> Download .md
             </Button>
             <Button size="sm" onClick={() => window.print()}>
-              Print
+              <Icon name="printer" /> Print
             </Button>
           </>
         }
       />
-      <pre className="max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-surface p-4 font-mono text-[12.5px] leading-relaxed text-ink">
+      <pre className="glass max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-2xl p-5 font-mono text-[12.5px] leading-relaxed text-ink">
         {report}
       </pre>
     </div>

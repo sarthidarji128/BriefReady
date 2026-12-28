@@ -70,7 +70,7 @@ export function SourcePane({
   }, [selected]);
 
   return (
-    <div ref={containerRef} className="font-serif text-[17px] leading-[1.85] text-ink whitespace-pre-wrap break-words">
+    <div ref={containerRef} className="font-serif text-[18px] leading-[1.9] text-ink whitespace-pre-wrap break-words">
       {pieces.map((p) => {
         if (p.marks.length === 0) return <span key={p.start}>{p.text}</span>;
         const hasUnclear = p.marks.some((m) => m.kind === "unclear");
@@ -96,8 +96,8 @@ export function SourcePane({
                 onPick({ start: p.start, end: p.end }, itemIds);
               }
             }}
-            className={`cursor-pointer rounded-[3px] px-[1px] text-inherit transition ${bg || "bg-transparent"} ${underline} ${
-              isSelected ? "outline outline-2 outline-offset-1 outline-accent" : "hover:brightness-95"
+            className={`cursor-pointer rounded-[5px] px-[2px] py-[1px] text-inherit transition duration-200 [box-decoration-break:clone] ${bg || "bg-transparent"} ${underline} ${
+              isSelected ? "outline-2 outline-offset-2 outline-accent shadow-[0_0_0_6px_color-mix(in_srgb,var(--accent)_18%,transparent)] outline" : "hover:brightness-110"
             }`}
           >
             {p.text}
