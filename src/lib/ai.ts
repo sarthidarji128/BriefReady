@@ -198,6 +198,20 @@ export class AiFailure extends AiUnavailableError {
   }
 }
 
+/**
+ * Circuit breaker: a model that just answered busy (503), over quota (429) or
+ * timed out is skipped for a while; one that does not exist (404) is skipped
+ * for good. Keeps requests fast when the primary model is struggling.
+ */
+const COOLDOWN_MS = Number(process.env.AI_MODEL_COOLDOWN_MS) || 2 * 60_000;
+const skipUntil = new Map<string, number>();
+function markFailure(model: string, error: unknown) {
+  if (error instanceof ApiError && error.status === 404) skipUntil.set(model, Number.POSITIVE_INFINITY);
+  else if (error instanceof AiUnavailableError || (error instanceof ApiError && [429, 500, 502, 503, 504].includes(error.status))) {
+    skipUntil.set(model, Date.now() + COOLDOWN_MS);
+  }
+}
+
 const isRetriable = (error: unknown) =>
   error instanceof AiUnavailableError || (error instanceof ApiError && [404, 429, 500, 502, 503, 504].includes(error.status));
 
@@ -248,12 +262,19 @@ export async function analyzeWithAI(maskedRequest: string): Promise<{ result: Ai
 
   let response;
   let lastError: unknown;
-  for (let i = 0; i < MODELS.length && Date.now() < deadline - 1_500; i++) {
+  // Healthy models first; cooling-down models only as a last resort.
+  const now = Date.now();
+  const order = MODELS.map((_, i) => i).sort((a, b) => Number((skipUntil.get(MODELS[a]) ?? 0) > now) - Number((skipUntil.get(MODELS[b]) ?? 0) > now));
+  for (const i of order) {
+    if (Date.now() >= deadline - 1_500) break;
+    if (skipUntil.get(MODELS[i]) === Number.POSITIVE_INFINITY) continue;
     try {
       response = await tryModel(i);
+      skipUntil.delete(MODELS[i]);
       break;
     } catch (error) {
       lastError = error;
+      markFailure(MODELS[i], error);
       if (!isRetriable(error)) break;
     }
   }
