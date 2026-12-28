@@ -27,6 +27,7 @@ const FIELDS: FieldSpec[] = [
 ];
 
 const bullet = (s: string) => `• ${s}`;
+const capitaliseFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function composeBrief(items: Item[], type: ProjectType): BriefField[] {
   return FIELDS.filter((f) => !f.types || f.types.includes(type)).map((f) => {
@@ -48,7 +49,7 @@ export function composeBrief(items: Item[], type: ProjectType): BriefField[] {
         itemIds: relevant.map((it) => it.id),
       };
     }
-    const lines = confirmed.map((it) => bullet(it.statement));
+    const lines = confirmed.map((it) => bullet(f.key === "deliverable" ? capitaliseFirst(it.statement.replace(/^Deliverable:\s*/i, "")) : it.statement));
     if (open.length) lines.push(`${TBC}: ${open.map((it) => it.statement.replace(/^[^:]+:\s*/, "")).join("; ")}`);
     return {
       key: f.key,

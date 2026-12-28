@@ -76,7 +76,7 @@ export const LEXICON: LexiconEntry[] = [
   },
   {
     pattern:
-      "next (?:week|month|year|quarter)|this (?:week|month|weekend)|end of (?:the )?(?:week|month)|in a few (?:days|weeks|months)|in a couple of (?:days|weeks)|before (?:the )?(?:launch|opening|event|festival|season)",
+      "next (?:week|month|year|quarter)|this (?:week|month|weekend)|end of (?:the )?(?:week|month)|in a few (?:days|weeks|months)|in a couple of (?:days|weeks)|before (?:the |our |my )?(?:launch|opening|event|festival|season|exams?|holidays?|wedding|diwali|christmas|new year|summer|winter|sale)",
     group: "temporal",
     reason: "Relative date: it depends on when the message was sent. Confirm the exact calendar date.",
   },
@@ -111,7 +111,7 @@ export const LEXICON: LexiconEntry[] = [
     reason: "Approximate figure. Confirm the exact number or the upper limit.",
   },
   {
-    pattern: "cheap|affordable|low[- ]budget|reasonable|budget[- ]friendly|not too expensive|small budget",
+    pattern: "cheap|affordable|low[- ]budget|reasonable|budget[- ]friendly|not too expensive|small budget|flexible",
     group: "quantity",
     reason: "Budget described without a figure. Agree an amount before scoping.",
   },
@@ -148,7 +148,8 @@ function isFalsePositive(text: string, start: number, end: number, term: string)
   // "fast food", "fast delivery" for a restaurant are product facts, not deadlines.
   if (t === "fast" && /^\s*(food|delivery)/.test(after)) return true;
   // "some" before a number ("some 20 pages") is approximate, otherwise generic.
-  if (t === "some" && !/^\s*(pages?|screens?|features?|photos?|images?|products?|sections?|changes|content|text|videos?|posts?)\b/.test(after)) return true;
+  // "some" before a countable noun is an unspecified quantity; "some point" etc. is not.
+  if (t === "some" && /^\s*(point|time|day|way|kind|sort|one|thing|reason)\b/.test(after)) return true;
   // "simple" in "simple contact form" etc. is still vague, keep it.
   // "best" in "best regards" is a sign-off.
   if (t === "best" && /^\s*(regards|wishes)/.test(after)) return true;

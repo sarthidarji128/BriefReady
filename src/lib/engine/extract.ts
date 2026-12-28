@@ -142,7 +142,8 @@ export function extractPages(ctx: ExtractContext): Item[] {
 
   // Named pages, only in sentences that talk about pages or sections.
   for (const sentence of ctx.sentences) {
-    if (!pageWord.test(sentence.text)) continue;
+    const listCue = ctx.type === "website" && /\b(have|include|including|with|needs?|want)\b/i.test(sentence.text);
+    if (!pageWord.test(sentence.text) && !listCue) continue;
     const found: { name: string; start: number; end: number }[] = [];
     for (const [re, name] of PAGE_NAMES) {
       const g = new RegExp(re.source, "gi");
@@ -154,6 +155,8 @@ export function extractPages(ctx: ExtractContext): Item[] {
       }
     }
     if (found.length === 0) continue;
+    // Without the word "page", require a list of at least two page names.
+    if (!pageWord.test(sentence.text) && found.length < 2) continue;
     found.sort((a, b) => a.start - b.start);
     let end = found[found.length - 1].end;
     const tail = ctx.text.slice(end).match(/^\s*(pages?|sections?|screens?)\b/i);

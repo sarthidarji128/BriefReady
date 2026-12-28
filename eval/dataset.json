@@ -1,0 +1,204 @@
+{
+  "_note": "Synthetic requests written by the developer to resemble real freelance enquiries, annotated by hand BEFORE running the engine. This is a development benchmark, not independent evidence: the same person wrote the rules and the annotations. Independent annotations are planned for Round 3.",
+  "cases": [
+    {
+      "id": "e1",
+      "text": "Hello, I want a portfolio website for my photography. Clean and minimal. About, gallery and contact pages. I will provide all photos. Need it in 3 weeks.",
+      "type": "website",
+      "confirmed": [
+        "About",
+        "Gallery",
+        "Contact",
+        "Photos",
+        "3 weeks"
+      ],
+      "vague": [
+        "clean",
+        "minimal"
+      ],
+      "missing": [
+        "copy",
+        "budget",
+        "hosting",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e2",
+      "text": "We are a small CA firm and need a professional website ASAP. Should have services, team and a contact form. Maybe a blog later. Budget around 25k.",
+      "type": "website",
+      "confirmed": [
+        "Services",
+        "Team",
+        "Contact"
+      ],
+      "vague": [
+        "professional",
+        "asap",
+        "maybe",
+        "later",
+        "around"
+      ],
+      "missing": [
+        "copy",
+        "images",
+        "hosting",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e3",
+      "text": "Need an Android app for my tuition classes. Students should log in, see timetable and get notifications. Want it before exams. Use Flutter. Budget ₹60,000.",
+      "type": "mobile_app",
+      "confirmed": [
+        "Android",
+        "log in",
+        "Notifications",
+        "Flutter",
+        "₹60,000"
+      ],
+      "vague": [
+        "before exams"
+      ],
+      "missing": [
+        "design",
+        "store",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e4",
+      "text": "Design a logo for my bakery called Sweet Crumbs. Something fun and colourful. I need 3 concepts and 2 rounds of revisions. PNG and SVG files please. Deadline 20 January.",
+      "type": "branding",
+      "confirmed": [
+        "Sweet Crumbs",
+        "3 concepts",
+        "2 rounds of revisions",
+        "20 January"
+      ],
+      "vague": [
+        "fun"
+      ],
+      "missing": [
+        "budget",
+        "usage"
+      ]
+    },
+    {
+      "id": "e5",
+      "text": "Looking for someone to write 8 blog posts per month for our SaaS on LinkedIn and our blog. Tone should be friendly. Topics are productivity and remote work. Budget $400/month.",
+      "type": "content",
+      "confirmed": [
+        "8 blog posts",
+        "LinkedIn",
+        "$400"
+      ],
+      "vague": [],
+      "missing": [
+        "deadline",
+        "acceptance",
+        "posting"
+      ]
+    },
+    {
+      "id": "e6",
+      "text": "Our restaurant wants online ordering on our website. Customers should pay by UPI or cash on delivery. Menu has about 40 dishes. Must work on phones. Launch by 5 February.",
+      "type": "website",
+      "confirmed": [
+        "Online ordering",
+        "UPI",
+        "phones",
+        "5 February"
+      ],
+      "vague": [
+        "about"
+      ],
+      "missing": [
+        "copy",
+        "hosting",
+        "acceptance",
+        "budget"
+      ]
+    },
+    {
+      "id": "e7",
+      "text": "Build a simple dashboard for our 12 sales staff to log leads and see weekly reports. We use Google Sheets now. Should be quick to build, nothing fancy, and cheap.",
+      "type": "web_app",
+      "confirmed": [
+        "12 sales staff",
+        "reports",
+        "Google Sheets"
+      ],
+      "vague": [
+        "simple",
+        "quick",
+        "cheap"
+      ],
+      "missing": [
+        "deadline",
+        "hosting",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e8",
+      "text": "Need a landing page for our product launch next week. One page, with a signup form and some testimonials. We'll send the content. Colours should be black and gold.",
+      "type": "website",
+      "confirmed": [
+        "Single-page",
+        "form",
+        "Testimonials",
+        "content",
+        "black, gold"
+      ],
+      "vague": [
+        "next week",
+        "some"
+      ],
+      "missing": [
+        "budget",
+        "hosting",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e9",
+      "text": "Make an app like Uber but for tractors. Farmers book tractors, owners accept. Both iOS and Android. Need it soon, budget is flexible.",
+      "type": "mobile_app",
+      "confirmed": [
+        "iOS and Android",
+        "book"
+      ],
+      "vague": [
+        "soon",
+        "flexible"
+      ],
+      "missing": [
+        "accounts",
+        "design",
+        "store",
+        "acceptance"
+      ]
+    },
+    {
+      "id": "e10",
+      "text": "Can you redo our school website? Modern look, mobile friendly, with events, gallery and admissions info. We have a domain and hosting already. Content will come from the principal.",
+      "type": "website",
+      "confirmed": [
+        "Events",
+        "Gallery",
+        "Mobile-friendly",
+        "domain",
+        "hosting"
+      ],
+      "vague": [
+        "modern"
+      ],
+      "missing": [
+        "deadline",
+        "budget",
+        "acceptance"
+      ]
+    }
+  ]
+}

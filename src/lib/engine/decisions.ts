@@ -56,6 +56,8 @@ const TYPE_SIGNALS: Record<Exclude<ProjectType, "general">, RegExp[]> = {
     /\bsocial media (posts?|content|campaign|marketing)\b/i,
     /\b(reels?|videos?|youtube|instagram posts?)\b/i,
     /\b(newsletter|email campaign|ad copy|seo content)\b/i,
+    /\b(write|writer|writing|content writer)\b/i,
+    /\b(linkedin|twitter|tiktok)\b/i,
   ],
 };
 
